@@ -1,7 +1,6 @@
 Deskcheck Developer Tools License 1.0
 
-DRAFT FOR LEGAL REVIEW - NOT YET A FINAL TEXT. Until the reviewed text replaces this one, this draft states the
-terms the Licensor intends; where it is silent or unclear, the reviewed text will decide.
+Commercial preview: version 1.0 of 2026-12-10, for the Deskcheck commercial preview releases.
 
 Copyright 2026 Ihor Bielykh. All rights reserved.
 
@@ -20,8 +19,10 @@ and its skills, and the setup scripts.
 "Compiled Adapters" means the in-app adapters the Licensor delivers as compiled packages (Deskcheck.Adapters.* and
 Deskcheck.Dip).
 
-"Licensee" means the person or organization that accepts this License, and "Named Developer" means one natural
-person whom the Licensee assigns to a seat of a subscription, a trial, an open-source license or a beta partnership.
+"Licensee" means the person or organization that accepts this License, and "Named Developer" means one natural person
+whom the Licensee assigns to a seat of a subscription or an open-source license (a Beta Partner's people need no
+seat, section 5; a Community licensee and a beta tester are the Named Developers of their own Community License and
+Beta Tester License, sections 3 and 5A).
 
 "Subscription" means a paid right to use the Software for one Named Developer for a monthly or annual term, as
 stated in the Licensee's order or invoice. "Enterprise Agreement" means a separate written agreement between the
@@ -32,23 +33,55 @@ with the Software.
 
 2. Grant
 
-2.1 For as long as the Licensee holds a Subscription, a Trial (section 3), an Open-Source License (section 4) or a
-Beta Partnership (section 5), the Licensor grants the Licensee a non-exclusive, non-transferable, non-sublicensable
-right for each Named Developer to install and use the Software to develop, run and maintain tests of applications
-the Licensee develops, or tests on behalf of others.
+2.1 For as long as the Licensee holds a Subscription, a Community License (section 3), an Open-Source License
+(section 4), a Beta Partnership (section 5) or a Beta Tester License (section 5A), the Licensor grants the Licensee a
+non-exclusive, non-transferable, non-sublicensable right for each Named Developer, and under section 5 for each
+person working for a Beta Partner, to install and use the Software to develop, run and maintain tests of
+applications the Licensee develops, and of applications it develops or tests on behalf of others.
 
-2.2 There is no additional charge or limit for AI agents, CI/CD pipelines, build servers, test runs or virtual
-machines that a Named Developer directs or configures. Such automation acts under the seat of the Named Developer
-who set it up.
+2.2 There is no additional charge or limit for AI agents, CI/CD pipelines, build servers or virtual machines that a
+Named Developer, or under section 5 a person working for a Beta Partner, directs or configures. Such automation acts
+under the seat of the Named Developer who set it up, or under the Beta Partnership, and the test runs it starts count
+toward that license's monthly limit on test runs (section 2.4).
 
 2.3 One Named Developer uses a seat at a time. The Licensee may reassign a seat to another person; the previous
-Named Developer then stops using it.
+Named Developer then stops using it. Sections 3.2 and 5A.2 replace this section for a Community License and a Beta
+Tester License.
 
-3. Trial
+2.4 Each license may start a limited number of test runs in a calendar month, counted in Coordinated Universal Time
+(UTC) by the Licensor's license service for the license as a whole, whichever person, machine or automation starts
+them. The Licensor sets the limit for each kind of license and states it in its subscription terms, and may set a
+higher limit for one license. Past the limit, new test runs do not start until the month ends. A test run that does
+not start because the limit is reached is not counted, nor is one the Licensor's service never received (section 9);
+a start the service accepted whose answer did not reach the Software may be counted once.
 
-Any person or organization may use the full Software for 30 days from first installation, under sections 2, 6 and
-7, to evaluate it. After 30 days the Trial ends unless a Subscription, an Enterprise Agreement, an Open-Source
-License or a Beta Partnership follows.
+3. Community License
+
+3.1 The Licensor may grant, at its sole discretion, a free Community License to one named natural person, for that
+person's personal and work projects, work for an employer or for clients included. The Licensor grants it by a written
+issue record that states the person's name and email, their organization (if any), the license kind and the start and
+end dates; the end date is at most twelve months after the start date. The Licensor writes the issue record itself, or
+its license service writes it when the person signs up for the license online. At an online sign-up the person states
+their name, email, country of residence and citizenship, and accepts this License and the usage limits the sign-up
+pages show; the service records that declaration and acceptance, and does not issue the license to a person who
+declares residence in or citizenship of a country the sign-up page refuses. An issue record, and an acceptance
+recorded at a sign-up, are not a written agreement under section 10.2. The Licensor may renew the license by a new
+issue record, at its sole discretion. The Licensor grants or renews a license by an issue record it writes itself only
+after it has checked that the sanctions and export ground of section 9 does not apply to the person. A declaration
+does not keep a license in force for a person to whom that ground applies: section 9 ends the right to use at once,
+and the Licensor may check a license issued at a sign-up at any time.
+
+3.2 The Community licensee is the Licensee and the only Named Developer of the license. From the start date to the
+end date, the Community licensee may use the Software as a Subscription allows, section 6 included, free of charge, up
+to the monthly limit on test runs that the Licensor sets for Community Licenses (section 2.4). The complete source
+code is not included. Section 2.3 does not apply to a Community License: it cannot be reassigned, and automation acts
+only under the Community licensee's license (section 2.2). Each person of an organization needs a Community License
+of their own. For a Community licensee, "its organization" and "its own CI/CD" in sections 6.1 and 6.2 mean the
+organization named in the issue record, if any, and its CI/CD.
+
+3.3 One person holds at most one Community License at a time, and is not issued one while they hold another license
+under this License. When the Licensor issues the person another license (a seat of a Subscription, an Open-Source
+License, a Beta Partnership or a Beta Tester License), their Community License ends on that license's start date.
 
 4. Open-Source License
 
@@ -60,15 +93,65 @@ lasts six months and may be renewed after review. The approval names the project
 Integration Source and the Compiled Adapters it builds into its test builds in its public repository, unmodified or
 modified, with this License's copyright and license notice kept on each file. Anyone may build and run those test
 builds as part of the project. Section 6.3 does not apply to those files within the approved project; it applies to
-any use outside it.
+any use outside it. When the Open-Source License ends, the files the project published may stay in its history at
+the version last published under it.
 
 5. Beta Partnership
 
-The Licensor may name an organization a Beta Partner in writing. For as long as the designation lasts, a Beta Partner
-receives every version of Deskcheck, including the complete source code of the Software, free of charge, to beta
-test it and to use it under this License for its own applications. Sections 2.1, 6.1 and 6.2 apply to the complete
-source as they apply to the Integration Source. A Beta Partner may not distribute, publish or sublicense the source
-code outside its organization.
+The Licensor may name an organization a Beta Partner in writing (the designation). For as long as the designation
+lasts, a Beta Partner receives every version of Deskcheck, including the complete source code of the Software, free
+of charge, to beta test it and to use it as section 2.1 allows. A Beta Partner may read, modify and build the
+complete source and use it within its organization. Every employee of a Beta Partner, and every contractor in the
+contractor's work for it, may use the Software as section 2.1 allows without being assigned a Named Developer seat,
+unless the designation restricts which persons may use it. For this section such contractors are within the Beta
+Partner's organization; they may not use what they receive for anyone else, and the Beta Partner answers for their
+compliance with this License. Automation any of these persons directs or configures acts under the Beta Partnership
+instead of a seat (section 2.2), and section 2.3 does not apply. A designation lasts until the date it names or, if
+it names none, until the Beta Partner gives it up in writing; section 9 applies to both. Nothing a Beta Partner
+receives leaves its organization: it may not distribute, publish, sublicense or share the Software, its source or any
+test build that contains any of it, outside its organization, other than to the Licensor; section 6.2's sharing with
+the owner of an application does not apply to it. Modifications a Beta Partner makes to the Software belong to it,
+subject to the Licensor's rights in the Software they are based on; modifications of the Software it sends to the
+Licensor, the Licensor may use and include in Deskcheck free of charge, without further permission. The Beta
+Partner's own applications and Outputs, in a test build or otherwise, stay its own (section 8).
+
+5A. Beta Tester License
+
+5A.1 The Licensor may grant, at its sole discretion, a free Beta Tester License to one named natural person it
+accepts for the Deskcheck beta, for that person's personal and work projects; an approved open-source project is
+licensed under section 4 instead. The Licensor grants it by a written issue record that states the person's name and
+email, their organization (if any), the license kind and the start and end dates; the end date is at most three
+months after the start date. An issue record is not a written agreement under section 10.2. The Licensor may renew
+the license by a new issue record, at its sole discretion, and grants or renews it only after it has checked that
+the sanctions and export ground of section 9 does not apply to the person.
+
+5A.2 The beta tester is the Licensee and the only Named Developer of the license. From the start date to the end
+date, the beta tester may use the Software as a Subscription allows, section 6 included, free of charge; the complete
+source code is not included. Section 2.3 does not apply to a Beta Tester License: it cannot be reassigned, and
+automation acts only under the beta tester's license (section 2.2). Each person of an organization needs a Beta
+Tester License of their own; an organization may have as many of its people hold one as the Licensor issues. For a
+beta tester, "its organization" and "its own CI/CD" in sections 6.1 and 6.2 mean the organization named in the issue
+record, if any, and its CI/CD.
+
+5A.3 One person holds at most one Beta Tester License at a time. A person who holds a seat of a Subscription is not
+issued one, and a beta tester who takes such a seat gives up their Beta Tester License when the seat starts. A
+Community License the person holds ends when their Beta Tester License starts (section 3.3).
+
+5A.4 The Licensor asks for feedback: bug reports, ideas and changes to the Integration Source. Sending it is not an
+obligation; little feedback is a reason not to renew, not a breach. The beta tester keeps ownership of their feedback
+and grants the Licensor a free, perpetual, irrevocable, worldwide and sublicensable right to use, change and include
+it in Deskcheck. Nothing obliges the Licensor to use it.
+
+5A.5 The beta has no confidentiality: the beta tester may publish reviews, screenshots and bug write-ups. The
+Software, the Integration Source and the Compiled Adapters may be shared only as section 6.2 allows; sections 6.3 and
+7 apply.
+
+5A.6 Before the end date the Licensor tells the beta tester whether it renews the license; without a new issue record
+the license ends on the end date. When the license ends, the beta tester stops using the Software, test builds
+included, and, within 30 days, removes the Integration Source and the Compiled Adapters from their test builds, and
+asks everyone they shared test builds with under section 6.2 to do the same; their Outputs stay their own (section
+8). A Subscription lets them go on using the Software. Nothing in this License limits the statutory rights a beta
+tester has as a consumer.
 
 6. Integration Source and Compiled Adapters
 
@@ -96,10 +179,16 @@ rights in its Outputs and its own applications, including after the license ends
 
 9. Term and end of use
 
-The right to use the Software ends when the Subscription, Trial, Open-Source License or Beta Partnership ends, or
-when the Licensee materially breaches this License and does not cure the breach within 30 days of notice. The
-Software contains no activation, license check or expiry mechanism; the Licensee is responsible for stopping use at
-the end of the term.
+The right to use the Software ends when the Subscription, Community License, Open-Source License, Beta Partnership or
+Beta Tester License ends, or when the Licensee materially breaches this License and does not cure the breach within 30
+days of notice. A Community License or a Beta Tester License ends on the end date in its issue record, or a Community
+License earlier under section 3.3. The right to use ends at once, under every kind of license, for a person or
+organization that is or becomes subject to sanctions or export restrictions that forbid the Licensor to deal with it,
+and for the whole Licensee when it is the Licensee. Later versions of the Software may require a license key and an
+online check of it at each start of a test run by the Software's runner, under every kind of license, with no offline
+grace period: without the answer of the Licensor's service the test run does not start. Anyone may still build and
+run the test builds of section 4.2 without a key. The Licensee is responsible for stopping use at the end of the term,
+whether or not a version checks it.
 
 10. Earlier grants and separate agreements
 
@@ -112,8 +201,9 @@ takes precedence over this License where they differ.
 
 11. Updates and support
 
-Updates published during a Subscription are included. Support for Subscriptions is best effort through the public
-issue tracker named on https://deskcheck.pro, without a service level, unless an Enterprise Agreement provides one.
+Updates published during a Subscription, a Community License or a Beta Tester License are included. Support for
+Subscriptions, Community Licenses and Beta Tester Licenses is best effort through the public issue tracker named on
+https://deskcheck.pro, without a service level, unless an Enterprise Agreement provides one.
 
 12. Third-party components
 
@@ -130,10 +220,10 @@ MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT, TO THE E
 
 TO THE EXTENT MANDATORY LAW ALLOWS, THE LICENSOR IS NOT LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL OR CONSEQUENTIAL
 DAMAGES, AND ITS TOTAL LIABILITY IS LIMITED TO THE FEES THE LICENSEE PAID FOR THE SOFTWARE IN THE TWELVE MONTHS
-BEFORE THE CLAIM. [LEGAL REVIEW: liability cap, consumer rights, governing law and venue.]
+BEFORE THE CLAIM.
 
 15. Governing law
 
-[LEGAL REVIEW: governing law and venue not yet chosen.]
+The governing law and venue are not chosen yet.
 
 Contact: hello@deskcheck.pro

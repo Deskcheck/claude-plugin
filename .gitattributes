@@ -1,0 +1,6 @@
+# Line ends, as the Deskcheck source repository pins them for these files.
+# Markdown and JSON: CRLF in every checkout.
+*.md text eol=crlf
+*.json text eol=crlf
+# Shell scripts run under bash, which reads a CR as part of the command: LF in every checkout.
+*.sh text eol=lf

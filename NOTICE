@@ -1,0 +1,124 @@
+Deskcheck
+Copyright 2026 Ihor Bielykh
+
+Deskcheck is proprietary software, licensed under the Deskcheck Developer Tools License 1.0 (LICENSE). Copies of
+Deskcheck distributed before that license replaced the Apache License 2.0 in Deskcheck's staging branch remain under
+the Apache License 2.0 (LICENSE section 10.1).
+Cut-off: staging commit 871fc63f0240, 2026-11-16 (the merge of this licence change)
+Third-party components shipped with Deskcheck are listed at the end of this file.
+
+The files listed below are in Deskcheck's private source repository only, not in the release archive or the
+packages.
+
+Each patch below changes the source of a third-party application that Deskcheck is tested against, so it is
+distributed under that application's licence; its licence text is in LICENSES/. Apart from the context lines of
+these patches, short excerpts in their build tests and the Tiled patch's test fixture (listed below), none of the
+applications' own source is in the private source repository: each build script takes it from a clone of the application at the
+tag it names.
+
+apps/heidisql/deskcheck.patch
+HeidiSQL (https://github.com/HeidiSQL/HeidiSQL)
+Licence: GPL-2.0-only
+Licence text: LICENSES/GPL-2.0.txt
+
+apps/innosetup/deskcheck.patch
+Inno Setup (https://github.com/jrsoftware/issrc)
+Licence: Inno Setup License
+Licence text: LICENSES/InnoSetup.txt
+
+apps/novelwriter/deskcheck.patch
+novelWriter (https://github.com/vkbo/novelWriter)
+Licence: GPL-3.0-or-later
+Licence text: LICENSES/GPL-3.0.txt
+
+apps/screentogif/deskcheck.patch
+ScreenToGif (https://github.com/NickeManarin/ScreenToGif)
+Licence: MS-PL
+Licence text: LICENSES/MS-PL.txt
+
+apps/screentogif/fix-1487.patch
+ScreenToGif (https://github.com/NickeManarin/ScreenToGif)
+Licence: MS-PL
+Licence text: LICENSES/MS-PL.txt
+
+apps/sharex/deskcheck.patch
+ShareX (https://github.com/ShareX/ShareX)
+Licence: GPL-2.0-or-later
+Licence text: LICENSES/GPL-2.0.txt
+
+apps/tiled/deskcheck.patch
+Tiled (https://github.com/mapeditor/tiled)
+Licence: GPL-2.0-or-later
+Licence text: LICENSES/GPL-2.0.txt
+
+build/tests/fixtures/tiled-v1.12.2/
+Tiled (https://github.com/mapeditor/tiled), the three files of tag v1.12.2 that apps/tiled/deskcheck.patch changes
+Licence: GPL-2.0-or-later
+Licence text: LICENSES/GPL-2.0.txt
+
+apps/vscode/build.patch
+Code - OSS (https://github.com/microsoft/vscode)
+Licence: MIT
+Licence text: LICENSES/MIT-vscode.txt
+
+The Notepad++ plugin's source is Deskcheck's own. It is compiled against Notepad++'s plugin
+headers and Scintilla's headers, which build-app.ps1 takes from the Notepad++ clone, so a built DeskcheckNpp.dll,
+if it were distributed, would be under Notepad++'s licence. Deskcheck does not distribute it.
+
+apps/notepadplusplus/plugin/
+Notepad++ (https://github.com/notepad-plus-plus/notepad-plus-plus), for a built DeskcheckNpp.dll
+Licence: GPL-3.0-or-later
+Licence text: LICENSES/GPL-3.0.txt
+
+The Tiled glue's source is Deskcheck's own. build-app.ps1 compiles it into Tiled's editor DLL
+against Tiled's headers, so a built tilededitor.dll, if it were distributed, would be under Tiled's licence. Deskcheck
+does not distribute it.
+
+apps/tiled/src/
+Tiled (https://github.com/mapeditor/tiled), for a built tilededitor.dll
+Licence: GPL-2.0-or-later
+Licence text: LICENSES/GPL-2.0.txt
+
+Third-party components shipped with Deskcheck
+
+The runner in the release archive and the dotnet tool include these packages from nuget.org, each under its own
+licence as its package states; the twelve NuGet libraries only depend on some of them. THIRD-PARTY-NOTICES.txt
+beside the runner (runner\ in the release archive, the dotnet tool's folder) holds each package's copyright and
+licence text, and the notices some of the licences ask for. The
+self-contained runner in the release archive also includes the .NET runtime (MIT, https://github.com/dotnet/runtime);
+its licence and third-party notices are in the same file.
+The adapters, the fleet module and the plugin include no third-party code.
+
+MIT: Azure.Core, Azure.Identity, BouncyCastle.Cryptography, FlaUI.Core, FlaUI.UIA3, Interop.UIAutomationClient,
+Microsoft.Bcl.AsyncInterfaces, Microsoft.Bcl.Cryptography, Microsoft.Data.SqlClient, Microsoft.Data.Sqlite,
+Microsoft.Data.Sqlite.Core, Microsoft.Extensions.Caching.Abstractions, Microsoft.Extensions.Caching.Memory,
+Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.DependencyInjection.Abstractions,
+Microsoft.Extensions.Logging.Abstractions, Microsoft.Extensions.Options, Microsoft.Extensions.Primitives,
+Microsoft.Identity.Client, Microsoft.Identity.Client.Extensions.Msal, Microsoft.IdentityModel.Abstractions,
+Microsoft.IdentityModel.JsonWebTokens, Microsoft.IdentityModel.Logging, Microsoft.IdentityModel.Protocols,
+Microsoft.IdentityModel.Protocols.OpenIdConnect, Microsoft.IdentityModel.Tokens, Microsoft.NETCore.Platforms,
+Microsoft.SqlServer.Server, Microsoft.Win32.Registry, Microsoft.Win32.SystemEvents, MySqlConnector,
+System.ClientModel, System.CodeDom, System.Configuration.ConfigurationManager, System.Diagnostics.DiagnosticSource,
+System.Diagnostics.EventLog, System.Diagnostics.PerformanceCounter, System.Drawing.Common,
+System.IdentityModel.Tokens.Jwt, System.Management, System.Memory, System.Memory.Data, System.Numerics.Vectors,
+System.Runtime.CompilerServices.Unsafe, System.Security.AccessControl, System.Security.Cryptography.Pkcs,
+System.Security.Cryptography.ProtectedData, System.Security.Permissions, System.Security.Principal.Windows,
+System.ServiceProcess.ServiceController, System.Text.Encodings.Web, System.Text.Json,
+System.Threading.Tasks.Extensions, System.Windows.Extensions
+
+Apache-2.0: SQLitePCLRaw.bundle_e_sqlite3, SQLitePCLRaw.core, SQLitePCLRaw.lib.e_sqlite3,
+SQLitePCLRaw.provider.e_sqlite3
+(SQLitePCL.raw's own NOTICE, which its packages do not carry, is in THIRD-PARTY-NOTICES.txt.)
+
+BSD-2-Clause: Tomlyn
+
+PostgreSQL License: Npgsql
+
+Initial Developer's Public License 1.0: FirebirdSql.Data.FirebirdClient
+FirebirdSql.Data.FirebirdClient is included unchanged, in Executable form. Its Source Code version is available under
+the terms of the Initial Developer's Public License 1.0 at https://github.com/FirebirdSQL/NETProvider (the tag of the
+version THIRD-PARTY-NOTICES.txt names). Any terms of the Deskcheck Developer Tools License (LICENSE) that differ from
+that license are offered by the Licensor alone, not by the Initial Developer or any Contributor, and do not limit or
+alter the recipient's rights in the Source Code version.
+
+Microsoft Software License Terms (Microsoft.Data.SqlClient.SNI library): Microsoft.Data.SqlClient.SNI.runtime

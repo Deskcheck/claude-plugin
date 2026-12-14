@@ -1,0 +1,15 @@
+{
+  "name": "deskcheck",
+  "description": "The Claude Code plugin of Deskcheck, the deterministic desktop GUI test runner.",
+  "owner": {
+    "name": "Deskcheck",
+    "url": "https://deskcheck.pro"
+  },
+  "plugins": [
+    {
+      "name": "deskcheck",
+      "source": "./plugin",
+      "description": "Skills that teach an agent to use Deskcheck, the deterministic desktop GUI test runner, through its command line: run the gate and read the exit code as the verdict, and author new test cases. Claude Code may run from a normal terminal (each VM setup step that needs admin asks once through UAC) or an administrator one (no prompt, and everything it runs has admin rights)."
+    }
+  ]
+}
