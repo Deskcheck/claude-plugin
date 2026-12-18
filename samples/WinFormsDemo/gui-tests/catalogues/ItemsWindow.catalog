@@ -1,0 +1,5 @@
+# catalogue: ItemsWindow
+# window: 286x229
+# path: open-items
+lvItems  18,41,240,120  grid
+lblItems  18,181,240,23  text

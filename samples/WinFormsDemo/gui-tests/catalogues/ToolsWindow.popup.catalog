@@ -1,0 +1,15 @@
+# catalogue: ToolsWindow
+# window: 356x293
+# mode: popup
+# addressed: by-name
+# path: open-tools
+# path: open-tools-popup
+/pnlBox  18,95,300,150
+pnlBox/pnlBox  39,116,100,40
+lblTools  18,255,300,23
+tsTools  8,55,340,25
+"Greet"  8,56,39,22
+"Close"  47,56,40,22
+msTools  8,31,340,24
+"Tools"  menu
+"Clear"  menu

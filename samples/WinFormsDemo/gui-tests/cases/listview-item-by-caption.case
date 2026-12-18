@@ -1,0 +1,15 @@
+# case: listview-item-by-caption
+# A list-view item clicked by its caption (DIP 1.14 locateItem through the UIA adapter). ItemsWindow's
+# lvItems is a details list view of 25 items in two groups; Order 11 is the last one and starts below the fold, so the
+# adapter answers it off screen below (it never scrolls), the runner pages the list down with real input
+# until the adapter reports it on screen with its rect, and clicks it; Stock 01 is then above the view and is paged up
+# to the same way. The click selects the item, which writes "item: Order 11" to lblItems. Archive is one caption in both groups, which a click by
+# caption refuses (ambiguous_item, proved by the adapter unit tests, not here). Esc closes ItemsWindow.
+include open-items
+window ItemsWindow
+click ItemsWindow lvItems.item["Order 11"]
+assert control ItemsWindow.lblItems.text == "item: Order 11"
+click ItemsWindow lvItems.item["Stock 01"]
+assert control ItemsWindow.lblItems.text == "item: Stock 01"
+key ItemsWindow Esc
+window MainWindow

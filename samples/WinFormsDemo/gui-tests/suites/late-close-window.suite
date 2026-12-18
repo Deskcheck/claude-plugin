@@ -1,0 +1,7 @@
+# suite: late-close-window
+# catalogue: MainWindow
+# catalogue: LateCloseWindow
+#
+# Part 2 of a pair: `window MainWindow` alone must not pass while LateCloseWindow still covers it. Not enrolled.
+gui-tests/cases/late-close-open-and-commit.case
+gui-tests/cases/late-close-owner-next.case

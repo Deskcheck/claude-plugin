@@ -1,0 +1,8 @@
+# case: empty-name-save
+# fresh-preparation: true
+# Pressing Save with an empty name box must not report "saved: " with nothing after it: lblStatus reads
+# "name required" instead. A fresh start, so edtName is empty (type-and-save leaves "Ada" in it).
+window MainWindow
+click MainWindow btnSave
+assert control MainWindow.edtName.text == ""
+assert control MainWindow.lblStatus.text == "name required"

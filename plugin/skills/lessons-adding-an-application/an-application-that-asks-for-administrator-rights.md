@@ -18,6 +18,10 @@ runner cannot start the exe with the rights it asks for.
 - On the fleet, add `"gui_user": "administrator"` to `gui-tests/prerequisites.json` (schema 2), rebuild the golden
   image and make the lanes again: the console account goes into Administrators and the project's runs start with
   `RunLevel Highest`. A lane from an older golden refuses the run with exit 71 before the push.
+- On a GitLab CI guest the runner, and so every job, starts unelevated from the console account's Startup folder:
+  run `prepare-gui-guest.ps1 -Part Runner -Elevated` there, then log the console account on again. The account goes
+  into Administrators and a logon task at the highest run level starts the runner in place of the shortcut; every
+  job on that guest then runs elevated, so give such a project a guest of its own.
 
 A test build with an `asInvoker` manifest starts too (the dry run's workaround), but it runs without the rights it
 asks for, so what it does with them goes untested.

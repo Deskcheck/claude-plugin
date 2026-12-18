@@ -6,8 +6,9 @@ function ConvertTo-AsciiJson([string]$Json) {
 }
 
 # A refusal's envelope {"code", "message", "details"} on stderr.
+# Depth 8, as Write-PhaseResult writes the same details: a capacity's previous.files sits five levels down.
 function Write-Envelope([string]$Code, [string]$Message, $Details = $null) {
-    $json = ConvertTo-Json -Compress -Depth 4 -InputObject ([ordered]@{ code = $Code; message = $Message; details = $Details })
+    $json = ConvertTo-Json -Compress -Depth 8 -InputObject ([ordered]@{ code = $Code; message = $Message; details = $Details })
     [Console]::Error.WriteLine((ConvertTo-AsciiJson $json))
 }
 
@@ -412,7 +413,7 @@ function Find-MarketplaceRelease {
 # a folder install copies only these, so an archive unpacked "here" into Downloads never takes the user's files with
 # it. build\tests\Build-Release.Tests.ps1 pins this list to the archive's top-level entries.
 function Get-ReleaseEntries {
-    @('deskcheck-release.json', 'README.txt', 'LICENSE', 'NOTICE', '.claude-plugin', 'runner', 'fleet', 'adapters', 'nuget', 'skills', 'docs')
+    @('deskcheck-release.json', 'README.txt', 'LICENSE', 'NOTICE', '.claude-plugin', 'runner', 'fleet', 'adapters', 'nuget', 'skills', 'docs', 'samples')
 }
 
 # The folders of the archive's layout a release holds besides its runner: Test-MarketplaceRelease and
@@ -721,6 +722,78 @@ function Get-TableRegionalFormat([Collections.IDictionary]$Table) {
     $null
 }
 
+# A group table's Windows display language: the canonical tag of a specific culture, by the rule of regional_format,
+# else $null (none recorded, or not one).
+function Get-TableDisplayLanguage([Collections.IDictionary]$Table) {
+    if ($Table.Contains('display_language')) { return (ConvertTo-RegionalFormatName $Table['display_language']) }
+    $null
+}
+
+# The languages a group's golden holds, from the fleet state's golden record (none listed, or no golden: sealed before
+# it listed them, en-US alone).
+function Get-StateGoldenLanguages($State) {
+    $languages = @(Get-Property (Get-Property $State 'golden') 'languages' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    if (-not $languages.Count) { $languages = @('en-US') }
+    $languages
+}
+
+# Whether a lane is finished: it has its golden-idle checkpoint (golden_idle not false; a lane Hyper-V could not read
+# counts as finished, so no clone runs over it). The one rule for every reader of a lane's golden_idle: the fleet state
+# (Get-DeskcheckFleetState.ps1: its golden_idle and its next phase), the lanes phase (which lanes it clones again), the
+# setting checks of the lanes and golden phases (Get-StateFinishedLanes) and the new-lanes hook (which lanes it takes;
+# it leaves a lane Hyper-V could not read out first, as not_read, by its golden_idle_fault).
+function Test-StateLaneFinished($Lane) {
+    # A lane is parsed JSON (the fleet state, the facts) or a dictionary (the fleet state while it is built).
+    $idle = if ($Lane -is [Collections.IDictionary]) { $Lane['golden_idle'] } else { Get-Property $Lane 'golden_idle' }
+    $idle -ne $false
+}
+
+# The names of a group's finished lanes in the fleet state (Test-StateLaneFinished). A lane keeps its scaling, regional
+# format, display language and RDP probe from its golden-idle, so only these refuse another one (the lanes and the
+# golden phases); an unfinished lane is removed and cloned from scratch with the asked ones (clone-gui-vm.ps1
+# -Recreate).
+function Get-StateFinishedLanes($State) {
+    @($State.lanes | Where-Object { Test-StateLaneFinished $_ } | ForEach-Object { [string]$_.name })
+}
+
+# The names of a group's unfinished lanes in the fleet state: the others (Test-StateLaneFinished).
+function Get-StateUnfinishedLanes($State) {
+    @($State.lanes | Where-Object { -not (Test-StateLaneFinished $_) } | ForEach-Object { [string]$_.name })
+}
+
+# Why a display language other than the one a group's lanes were made with is refused while it has finished lanes (the lanes
+# and the golden phases' setup.display_language_differs), with the way to change it by hand.
+# The refusal's text when the lanes of -Group run another display language than -Asked. A golden that holds -Asked
+# (-GoldenLanguages): each lane's golden-idle is re-taken in it. One that does not: a re-take cannot set a language the
+# guest lacks, so the group's table names it and the golden is built again with -Replace (its pack installed, the lanes
+# removed), then the lanes are made again.
+function Get-DisplayLanguageDiffersMessage([string]$Recorded, [string]$Asked, [string]$Group = '', [string[]]$GoldenLanguages = @()) {
+    $recordedText = if ($Recorded) { "run in $Recorded" } else { 'have none recorded' }
+    $held = @($GoldenLanguages | Where-Object { $_ })
+    if (-not $held.Count) { $held = @('en-US') }
+    if (-not @($held | Where-Object { $_ -ieq $Asked }).Count) {
+        return ("the lanes of this group $recordedText, not ${Asked}: a lane keeps the display language of its golden-idle, " +
+            "and this group's golden image holds $($held -join ', '), not $Asked, so a re-take of golden-idle cannot set it. " +
+            "To change it, write display_language = `"$Asked`" into the group's table ([fleet.groups.$Group]), run " +
+            "/deskcheck:golden -Group $Group -Replace, which installs its language pack (the machine file's " +
+            "[fleet.language_packs.$Asked] table) into the golden image and removes the lanes, then /deskcheck:lanes -Group $Group " +
+            "to make them again")
+    }
+    "the lanes of this group $recordedText, not ${Asked}: a lane keeps the display language of its golden-idle. " +
+        "To change it, write display_language = `"$Asked`" into the group's table, and for each lane (off " +
+        "between runs), while no run holds it (Health shows no lease), restore its golden-idle - the one Get-VMSnapshot -VMName <lane> lists: " +
+        "golden-idle, or golden-idle-new or -old after a re-take that stopped - and start it " +
+        "(Restore-VMSnapshot -VMName <lane> -Name <the golden-idle checkpoint Get-VMSnapshot lists> " +
+        "-Confirm:`$false; Start-VM <lane>), then run " +
+        "take-golden-idle.ps1 -Force -DisplayLanguage $Asked -Name <lane>"
+}
+
+# A group table's rdp_probe: $true or $false when written bare, else $null (none recorded).
+function Get-TableRdpProbe([Collections.IDictionary]$Table) {
+    if ($Table.Contains('rdp_probe') -and $Table['rdp_probe'] -is [bool]) { return [bool]$Table['rdp_probe'] }
+    $null
+}
+
 # A lane's address: .10+N for the default group, the group's block address for a named one.
 function Get-LaneAddress($Paths, [int]$N) {
     if (-not $Paths.group) { return '{0}.{1}' -f $Paths.subnet, (10 + $N) }
@@ -754,11 +827,12 @@ function Get-TomlHeaderPattern([string]$Name, [switch]$Capture) {
 
 # The scalar keys of [fleet] ($Group '') or [fleet.groups.<g>]: [int] for bare digits, [bool] for true/false, else
 # [string] (quotes removed). An absent table gives an empty hashtable. -AsWritten: each key's text as written instead, its
-# quotes and a comment after it kept.
-function Get-FleetGroupTable([string]$TomlText, [string]$Group = '', [switch]$AsWritten) {
+# quotes and a comment after it kept. -TableName: another table's dotted name (fleet.language_packs.uk-UA) instead.
+function Get-FleetGroupTable([string]$TomlText, [string]$Group = '', [switch]$AsWritten, [string]$TableName = '') {
     $table = [ordered]@{}
     if (-not $TomlText) { return $table }
-    $header = Get-TomlHeaderPattern $(if ($Group) { "fleet.groups.$Group" } else { 'fleet' })
+    $name = if ($TableName) { $TableName } elseif ($Group) { "fleet.groups.$Group" } else { 'fleet' }
+    $header = Get-TomlHeaderPattern $name
     $inside = $false
     foreach ($line in ($TomlText -split "`r?`n")) {
         # Every header ends the table before it, an [[array of tables]] one too.
@@ -779,6 +853,80 @@ function Get-FleetGroupTable([string]$TomlText, [string]$Group = '', [switch]$As
         }
     }
     $table
+}
+
+# The Windows language packs the machine file names for its goldens, one table per language:
+#   [fleet.language_packs.uk-UA]
+#   pack = 'V:\iso\uk-ua\Microsoft-Windows-Server-Language-Pack_x64_uk-ua.cab'
+#   pack_sha256 = '<64 hex>'
+#   basic_features = 'V:\iso\uk-ua\Microsoft-Windows-LanguageFeatures-Basic-uk-ua-Package~31bf3856ad364e35~amd64~~.cab'
+#   basic_features_sha256 = '<64 hex>'
+# Gives one object per table, in file order: language (the canonical tag, ConvertTo-RegionalFormatName), pack,
+# pack_sha256, basic_features, basic_features_sha256. Throws, naming the table and the key, on a name that is no
+# specific culture, a language named twice, a key missing or unknown, a cab path that is not an absolute .cab path in
+# single quotes (TOML reads a backslash in double quotes as an escape), or a hash that is not 64 hex digits. The files
+# themselves are checked by Assert-LanguagePackFiles.
+$script:LanguagePackKeys = @('pack', 'pack_sha256', 'basic_features', 'basic_features_sha256')
+function Get-FleetLanguagePacks([string]$TomlText) {
+    $names = New-Object Collections.Generic.List[string]
+    if ($TomlText) {
+        foreach ($line in ($TomlText -split "`r?`n")) {
+            if ($line -cmatch (Get-TomlHeaderPattern 'fleet.language_packs' -Capture)) { $names.Add($Matches[1]) }
+        }
+    }
+    $seen = @{}
+    foreach ($name in $names) {
+        $where = "[fleet.language_packs.$name]"
+        $tag = ConvertTo-RegionalFormatName $name
+        if (-not $tag) { throw "$where of the machine file: '$name' is not a language tag such as uk-UA (a specific culture)" }
+        if ($seen.ContainsKey($tag)) { throw "$where of the machine file: $tag is named more than once" }
+        $seen[$tag] = $true
+        $table = Get-FleetGroupTable $TomlText -TableName "fleet.language_packs.$name" -AsWritten
+        foreach ($key in $table.Keys) {
+            if ($script:LanguagePackKeys -notcontains $key) {
+                throw "$where $key`: not a key here ($($script:LanguagePackKeys -join ', '))"
+            }
+        }
+        $pack = [ordered]@{ language = $tag }
+        foreach ($key in $script:LanguagePackKeys) {
+            if (-not $table.Contains($key)) { throw "$where has no $key" }
+            $written = Get-WrittenValue ([string]$table[$key])
+            if ($key -like '*_sha256') {
+                $value = $written -replace '\A([''"])(.*)\1\z', '$2'
+                if ($value -notmatch '\A[0-9A-Fa-f]{64}\z') { throw "$where $key`: the file's SHA-256, 64 hex digits, found $written" }
+            }
+            else {
+                $value = if ($written -match "\A'([^']*)'\z") { $Matches[1] } else { '' }
+                if ($value -notmatch '\A[A-Za-z]:\\' -or $value -notmatch '\.cab\z' -or @($value.Split('\') | Where-Object { $_ -eq '..' }).Count) {
+                    throw "$where $key`: an absolute path to a .cab file in single quotes ('V:\...\x.cab'), found $written"
+                }
+            }
+            $pack[$key] = $value
+        }
+        [pscustomobject]$pack
+    }
+}
+
+# Every cab of the language packs (Get-FleetLanguagePacks) is a file on this machine with the SHA-256 its table names
+# (any letter case); throws naming the first file that is not, its table and key. Run before the golden phase touches
+# a VM.
+function Assert-LanguagePackFiles($Packs) {
+    foreach ($p in @($Packs | Where-Object { $null -ne $_ })) {
+        foreach ($key in 'pack', 'basic_features') {
+            $file = [string]$p.$key
+            $what = "$file ($key of [fleet.language_packs.$($p.language)])"
+            # The golden phase runs elevated, where the user's mapped network drives are not seen.
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                throw ("$what`: no such file (the cabs must be on a local volume the elevated golden phase can see, not a mapped " +
+                    "network drive). Every golden build of this machine, for any lane group, reads every [fleet.language_packs.*] " +
+                    "table: restore or remount the cab, or remove the [fleet.language_packs.$($p.language)] table if no lane group " +
+                    "needs $($p.language)")
+            }
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            $named = [string]$p."$($key)_sha256"
+            if ($hash -ine $named) { throw "$what`: its SHA-256 is $hash, the machine file names $named" }
+        }
+    }
 }
 
 # The disk reserve a machine with a small drive sets in the group's table ([fleet] for the default group):
@@ -911,7 +1059,10 @@ function Set-FleetTable([string]$TomlText, [Collections.IDictionary]$Values, [st
 # table holds another scaling, which it then overwrites with 100 (lanes made at 100 % under a stale 150 would have every
 # run refused); 0 writes nothing. The default group never gets one (it runs at 100 %).
 # $RegionalFormat: a named group's culture name, written as regional_format = '<name>'; '' writes nothing.
-function Set-LanesFleetTable([string]$TomlText, $Paths, [int]$LaneCount, [int]$CoresPerVm, [int]$Scaling = 0, [string]$RegionalFormat = '') {
+# $DisplayLanguage: a named group's display language tag, written as display_language = '<tag>'; '' writes nothing.
+# $RdpProbe: a named group's lanes have the desktop-over-RDP probe, written as rdp_probe = true; $false writes nothing.
+function Set-LanesFleetTable([string]$TomlText, $Paths, [int]$LaneCount, [int]$CoresPerVm, [int]$Scaling = 0, [string]$RegionalFormat = '',
+    [string]$DisplayLanguage = '', [bool]$RdpProbe = $false) {
     $values = [ordered]@{ vms_in_group = $LaneCount; max_running_vms = $LaneCount; cores_per_vm = $CoresPerVm }
     if ($Paths.group) {
         $values.vm_prefix = $Paths.lane_prefix
@@ -926,6 +1077,8 @@ function Set-LanesFleetTable([string]$TomlText, $Paths, [int]$LaneCount, [int]$C
             if ($recorded.Contains('scaling') -and $recorded['scaling'] -ne 100) { $values.scaling = 100 }
         }
         if ($RegionalFormat) { $values.regional_format = $RegionalFormat }
+        if ($DisplayLanguage) { $values.display_language = $DisplayLanguage }
+        if ($RdpProbe) { $values.rdp_probe = $true }
         return (Set-FleetTable $TomlText $values $Paths.group)
     }
     $values.admin_user = $Paths.admin_user

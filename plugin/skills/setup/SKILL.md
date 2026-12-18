@@ -71,6 +71,7 @@ reads `in gui-tests/prerequisites.json`:
 | `devexpress_version` | the DevExpress version: `build 47` or `25.1` | 3, `adapters.md` delphi-vcl |
 | `desktop_scaling` | the developer kept a display scaling that refuses every desktop run: `refused`, then `refused, started by hand` once the start by hand showed the main window | 4 |
 | `first_case_control` | the control the first case clicks and the window it opens (`<control id> opens <form id>`) | 5 |
+| `sample_offered` | the sample of the project's technology was offered: `shown`, `declined`, or `skipped` (the developer said yes but the sample could not run here; a re-run offers it again) | 4 |
 | `gui_user` | step 8's answer for the lanes' console account, as it is written into `gui-tests/prerequisites.json` | 8 |
 
 Answers that a project file holds are read from that file instead: the databases, their versions,
@@ -127,7 +128,7 @@ re-run asks such a question again only while its check still finds the action no
    `setup.release_swap_failed`: show its `message` (it says where the old folder is) and stop.
 
    The runner is not checked here: step 4 puts it into the project from the release (or builds it from a
-   clone), and its `deskcheck --version` must print 0.1.3 or later. A runner already on PATH changes nothing;
+   clone), and its `deskcheck --version` must print 0.1.4 or later. A runner already on PATH changes nothing;
    this skill never uses it. List the parts:
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
@@ -557,10 +558,13 @@ re-run asks such a question again only while its check still finds the action no
      `assert sql` and `sql` lines, a suite's fixture and a plugin's database hooks fail when they run. Say so
      to the developer before you write the block: cases that check the database need a Firebird server
      instead - a block without `embedded = true`, e.g. a private Firebird server on `127.0.0.1:3051` with the
-     application's database file as its seed. Doctor's `embedded-sql` line fails naming each such line of
-     the cases on an embedded database; when it fails, ask the developer which way (a server block, or those
-     lines out of the cases) and never take a line out of a developer's case on your own. When the
-     application signs in with a login of its own,
+     application's database file as its seed, run as a Windows service that the block's local `service` key
+     names (a server started by hand, `firebird.exe -a`, is gone after a restart: `docs/database.md` in the
+     Deskcheck source, its Firebird part, says how to install it). Doctor's `embedded-sql` line fails naming
+     each such line of the cases on an embedded database; when it fails,
+     ask the developer which way (a server block, or those lines out of the cases) and never take a line
+     out of a developer's case on your own.
+     When the application signs in with a login of its own,
      the database is a named block, not
      `[database]`: the login placeholders stand only in a `[databases.<name>]` block's `app_args`
      (`[database]` has none, and `[app] args` refuses them). Write the same keys as `[databases.main]` (the
@@ -693,7 +697,7 @@ re-run asks such a question again only while its check still finds the action no
      the recorded answer, do not ask the scaling question again, and go on as for a failing line.
 
      **The start by hand.** Only after that no: nothing has proved yet that the application starts here with
-     what step 2 asked (its files, its prerequisites, the seed), and the golden and the lanes take an hour,
+     what step 2 asked (its files, its prerequisites, the seed), and the golden and the lanes take hours,
      whose first failure is a box in a VM. With a database, run `deskcheck prepare` first: it only restores
      the reserved database from its seed and starts nothing. Then say that the application will start on this
      desktop for a short while, start `[app] exe` by hand in `[app] working_dir` (else the exe's own folder),
@@ -732,6 +736,60 @@ re-run asks such a question again only while its check still finds the action no
      `desktop_scaling: refused, started by hand` into the Setup answers, say so and go on. A box that is not
      the application's normal start (a licence, a missing file, a database error): report its text, stop,
      and solve it with the developer before the golden; a lane shows the same box.
+   - **The sample.** Only for the `technology` `winforms` and a runner from an installed release (one from a
+     clone: skip this and say nothing): the release setup installed holds a small application of that
+     technology with its tests, `samples\WinFormsDemo.InApp`, with one case that passes and one that fails on
+     purpose. Any other technology: skip this and say nothing. Below, `<release>` is the release folder of
+     step 1 (`%LOCALAPPDATA%\Deskcheck\releases\<version>`, or under `DESKCHECK_RELEASES` when that is set).
+     `sample_offered` `shown` or `declined` in the Setup answers: skip it too, a re-run does not offer it
+     again (`skipped` is offered again). No fleet readiness record (step 5's check of `fleet-readiness.json`)
+     and a `desktop_scaling` in the Setup answers (either value): the sample cannot run on this desktop
+     either; skip it, say why in one sentence and write nothing. The two runs count in the license's quota:
+     when step 4's `license status --json` showed `quota.refusal_on` true and `total` within 2 of
+     `refusal_limit`, skip it the same way, so the first case still has its run. Otherwise ask with
+     `AskUserQuestion` (key `sample_offered`): see a passing and a failing run on that sample first
+     (recommended), or go on to the developer's own application. Skip: write `sample_offered: declined` and go
+     on to step 5. Yes:
+     - Check that `dotnet --list-sdks` (or step 1's `%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe`) lists a
+       .NET SDK 9 or later; on the desktop, also that the machine-wide `dotnet --list-runtimes` lists
+       `Microsoft.WindowsDesktop.App` 9 or later (the sample starts on a later one too; a user-local dotnet's
+       runtimes are not found by an application). With either missing, say what the sample needs, write
+       `sample_offered: skipped` and go on to step 5. The build below uses the dotnet that listed the SDK.
+     - Copy the release's `samples` folder to `%LOCALAPPDATA%\Deskcheck\sample-runs\<version>` (below:
+       `<samples>`; an older copy there is deleted first), so the release stays as it was installed, and
+       build `<samples>\WinFormsDemo.InApp` there as its `README.md` says
+       (`dotnet build -c Release "-p:DeskcheckReleaseRoot=<release>"`). A build that fails: show its last
+       lines, write `sample_offered: skipped` and go on to step 5.
+     - Show its two cases, `type-and-save` and then `type-and-save-wrong-text`, as
+       [presentation](../presentation/SKILL.md) shows named cases: the project is
+       `<samples>\WinFormsDemo.InApp`, `<release>\runner\deskcheck.exe` is `deskcheck`, and each run line
+       ends with `--pace 1`, so the run waits a second before every action and check and the developer can
+       follow it. They run where the first case will run:
+       - No fleet readiness record: say first that the sample will now be driven on this desktop, and that
+         the mouse and keyboard belong to it until it is done; then, from the sample's folder,
+         `& "<release>\runner\deskcheck.exe" run case type-and-save --pace 1` and
+         `& "<release>\runner\deskcheck.exe" run case type-and-save-wrong-text --pace 1`.
+       - A record: the sample gets its own runner and fleet wrapper, as the developer's project gets them in
+         steps 4 and 8, so the project's wrapper (which names the project's own folder) is never given the
+         sample:
+
+         <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
+         ```powershell
+         powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Install-DeskcheckRunner.ps1" -ProjectRoot "<samples>\WinFormsDemo.InApp" -DeskcheckRoot "<release>" -Mode Write
+         powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Install-DeskcheckFleetWrapper.ps1" -ProjectRoot "<samples>\WinFormsDemo.InApp" -DeskcheckRoot "<release>" -Mode Write
+         ```
+
+         with `-Group <g>` on the second line when the project's `.deskcheck\deskcheck-fleet.ps1` names a
+         `DefaultGroup` `<g>`. `deskcheck-fleet` is then
+         `& "<samples>\WinFormsDemo.InApp\.deskcheck\deskcheck-fleet.ps1"`, and the runs, in a lane's window,
+         are `deskcheck-fleet -Vm <lane> -Arguments 'run case type-and-save --pace 1'`, then the same
+         with `run case type-and-save-wrong-text --pace 1`.
+
+     Show both `Result:` lines from the runs' `report.txt`, and the failing run's `Failures:` line: the
+     check, what it expected, what the window showed and its screenshot. Exit 0 and then 1 is the sample
+     working; any other result: report it as it is (a lane whose golden lacks a .NET Desktop Runtime 9 or
+     later cannot start the sample: name that), it is no stop. Write `sample_offered: shown` and go on to
+     step 5 with the developer's own application.
 5. **The first case.** Look for the fleet readiness record before any GUI work:
 
    <!-- allowed: Test-Path -->
@@ -773,11 +831,12 @@ re-run asks such a question again only while its check still finds the action no
    run is on the desktop. A desktop run and a run in the VMs of step 7 are equal: each gives a verdict.
 7. **The VM offer.** During a run this machine is busy: the test owns the mouse and keyboard. Deskcheck's
    fleet moves runs into Hyper-V VMs, so the developer keeps working. Say what it takes before asking:
-   - time and disk: about an hour, a Windows evaluation VHD of about 10 GB to download, and, the download
-     aside, about 105 GB free on the drive of `%ProgramData%` for a first VM: the build needs about 65 GB of
-     it (its patch step stops under 40 GB free, beside a build VM that is about 25 GB by the seal), the build
-     VM, the golden image and a first VM then keep those 65 GB, and the lanes step keeps 40 GB more free; plus
-     10 GB per further VM; apart from that, turning Hyper-V on stops under 60 GB free;
+   - time and disk: one to four hours (mostly Windows Update), a Windows evaluation VHD of about 10 GB to
+     download, and, the download aside, about 105 GB free on the drive of `%ProgramData%` for a first VM: the
+     build needs about 65 GB of it (its patch step stops under 40 GB free, beside a build VM that is about 25
+     GB by the seal), the build VM, the golden image and a first VM then keep those 65 GB, and the lanes step
+     keeps 40 GB more free; plus 10 GB per further VM; apart from that, turning Hyper-V on stops under 60 GB
+     free;
    - Python 3.11 or later in the developer's profile, for the host rule (`golden` installs it);
    - it asks for admin, and enabling Hyper-V may restart the machine;
    - afterwards all GUI work of this machine goes to the VMs (the fleet readiness record).

@@ -1,0 +1,7 @@
+# catalogue: DropWindow
+# window: 358x247
+# scale: 125
+# path: open-drop
+lstDropMove  19,48,150,124  list
+lstDropBox  189,48,150,124  list
+lblDrop  19,203,320,23  text

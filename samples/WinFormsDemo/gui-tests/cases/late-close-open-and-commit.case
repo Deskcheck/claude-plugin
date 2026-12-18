@@ -1,0 +1,9 @@
+# case: late-close-open-and-commit
+# The window's button closes it 3 s later. The case goes back to MainWindow with `window MainWindow` alone, the
+# way a case did before `wait <Form> gone`: the wait must not pass while the window still covers MainWindow.
+window MainWindow
+key MainWindow Ctrl+K
+window LateCloseWindow
+click LateCloseWindow btnCommit
+window MainWindow
+assert control MainWindow.lblEvents.text == "0"

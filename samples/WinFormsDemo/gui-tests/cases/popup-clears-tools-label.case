@@ -1,0 +1,11 @@
+# case: popup-clears-tools-label
+# Greet is noted, then lblTools' popup menu (catalogued in ToolsWindow's popup mode) clears it: MainWindow shows
+# an empty result when ToolsWindow closes.
+include open-tools
+window ToolsWindow
+click ToolsWindow "Greet"
+include open-tools-popup
+click ToolsWindow.popup "Clear"
+click ToolsWindow "Close"
+window MainWindow
+assert control MainWindow.lblStatus.text == ""

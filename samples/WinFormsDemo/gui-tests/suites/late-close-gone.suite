@@ -1,0 +1,7 @@
+# suite: late-close-gone
+# catalogue: MainWindow
+# catalogue: LateCloseWindow
+#
+# Part 1 of a pair: `wait LateCloseWindow gone` waits for the window to close. Not enrolled.
+gui-tests/cases/late-close-gone-commit.case
+gui-tests/cases/late-close-owner-next.case

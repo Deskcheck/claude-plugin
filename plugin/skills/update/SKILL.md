@@ -29,12 +29,12 @@ the project's runner, `.deskcheck\bin\deskcheck.exe`, called by its path.
 1. **Phase, then version.** First the argument decides the phase: a path that ends in `.zip`, a version
    `x.y.z` or `rollback` is phase 1; none is phase 2. Anything else: say what the four forms are, and stop.
    Then run `deskcheck --version`; it prints the runner's version. No runner in `.deskcheck\bin`: the
-   project is not set up for Deskcheck; say to run `/deskcheck:setup` and stop. In phase 1 refuse below 0.1.3,
-   naming both versions (for example: the runner is 0.0.9, this skill needs 0.1.3 or later) and the way on:
+   project is not set up for Deskcheck; say to run `/deskcheck:setup` and stop. In phase 1 refuse below 0.1.4,
+   naming both versions (for example: the runner is 0.0.9, this skill needs 0.1.4 or later) and the way on:
    run `/deskcheck:update` with no argument first (phase 2 copies the plugin's runner into the project), then
    this `/deskcheck:update` again; and stop. The bare `<version>` form (no archive) installs nothing, so it
    skips that refusal (no runner check): else a project with an old runner and a stale plugin cache would be
-   sent from phase 1 to phase 2 and back. In phase 2 a runner below 0.1.3 is the one this phase replaces:
+   sent from phase 1 to phase 2 and back. In phase 2 a runner below 0.1.4 is the one this phase replaces:
    keep its version as the old one and go on.
 2. **Where to go.** A path that ends in `.zip`: step 3. A version `x.y.z`: step 4, with that version.
    `rollback`: step 5. No argument: step 7.

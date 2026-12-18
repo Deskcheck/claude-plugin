@@ -1,0 +1,10 @@
+# case: type-and-save
+# Typing into a text box and pressing Save: btnSave writes "saved: " plus the box's text into lblStatus
+# (an empty box gives "name required": empty-name-save).
+window MainWindow
+type MainWindow edtName "Ada"
+click MainWindow btnSave
+# Save can refuse with a box Windows draws, which the case's end does not judge: one more
+# action on the form fails on such a box; a click into the name box changes nothing the assertion reads.
+click MainWindow edtName
+assert control MainWindow.lblStatus.text == "saved: Ada"

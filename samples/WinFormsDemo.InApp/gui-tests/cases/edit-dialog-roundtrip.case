@@ -1,0 +1,14 @@
+# case: edit-dialog-roundtrip
+# btnEdit opens EditDialog seeded with edtName; the value typed there comes back into edtName on OK.
+window MainWindow
+type MainWindow edtName "Before"
+click MainWindow btnEdit
+window EditDialog
+# Ctrl+A then Delete empties the box before typing (measured: Ctrl+A alone left "Before" in front of the
+# typed text, "BeforeAfter" - the typing does not replace a selection it did not make).
+key EditDialog Ctrl+A
+key EditDialog Delete
+type EditDialog edtValue "After"
+click EditDialog btnOk
+window MainWindow
+assert control MainWindow.edtName.text == "After"

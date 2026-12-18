@@ -1,0 +1,10 @@
+# case: drop-move
+# fresh-preparation: true
+#
+# A drop onto an OLE drop target that takes the file as a move: lstDropMove moves the staged Move-01.txt away and
+# answers Move ("(moved)": the staged copy is gone). The drop judges by the window under the release point, not by a
+# staged file that vanished, so it must pass.
+include open-drop
+window DropWindow
+drop DropWindow lstDropMove "Move-01.txt"
+assert control DropWindow.lblDrop.text == "move: Move-01.txt (moved)"

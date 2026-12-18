@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Claude Code hook: the tooling records the Fact events itself.
 
-PostToolUse / PostToolUseFailure on Bash|PowerShell
+PostToolUse / PostToolUseFailure on Bash|PowerShell (not Monitor: its PostToolUse comes when the watch starts)
     a segment that runs a build word (msbuild, dotnet build, and the project's `[journal.facts] build`) -> `build`,
     a unit-test word (dotnet test, python -m unittest, pytest, and `[journal.facts] unit_test`) ->
     `unit-test`: PASS from PostToolUse, FAIL from
@@ -22,12 +22,13 @@ PostToolUse on Skill / Write|Edit|MultiEdit|NotebookEdit, PreToolUse on Task|Age
     `skill-start` (the skill as invoked), `subagent-start` when the subagent is launched and
     `subagent-stop` when a stop names its type, once per agent_id (the subagent type),
     `file-edit` (repo-relative; never the Journal, never a file outside the tree).
-PostToolUse on Bash|PowerShell|Skill|Write|Edit|MultiEdit|NotebookEdit, PostToolUseFailure on Bash|PowerShell,
+PostToolUse on Bash|PowerShell|Monitor|Skill|Write|Edit|MultiEdit|NotebookEdit, PostToolUseFailure on
+Bash|PowerShell|Monitor,
 SubagentStop (the calls hooks.json sends here)
     while a background run of the session waits, its transcript is read on for the run's
     `<task-notification>` (background.resolve_from_transcript); a failed reading still lets the
     fleet's run records be imported.
-PreToolUse on Bash|PowerShell
+PreToolUse on Bash|PowerShell|Monitor
     a `git commit` stages the branch's Journal when it has changes: the one file an Agent
     stages without having edited it; HEAD is kept in the Journal's state folder as the commit's
     baseline. No Event, no decision.
@@ -57,7 +58,11 @@ except Exception as _err:  # a half-edited module (SyntaxError): leave the gap m
     LOAD_ERROR = _err
 
 AGENT = "hook:telemetry_facts"
-SHELL_TOOLS = ("Bash", "PowerShell")
+SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")  # Monitor runs its command in the Bash tool's shell
+# The shell tools whose PostToolUse carries the command's outcome. Monitor's comes when the watch starts, with no exit
+# code, so what its command builds or tests is never a Fact; its call still stages the Journal for a commit and gets
+# the backstop.
+RESULT_TOOLS = ("Bash", "PowerShell")
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 # A run is a segment whose PROGRAM is the tool (shell): a tool named inside a commit
 # message, a quoted argument, a heredoc or a read-only command is data.
@@ -284,12 +289,77 @@ def git_subcommand(segment):
     return None, []
 
 
+def _is_commit_segment(segment):
+    sub, args = git_subcommand(segment)
+    return sub == "commit" and "--dry-run" not in args and not segment.detached
+
+
 def is_commit(command, dialect="bash"):
-    for segment in shell.split(command, dialect=dialect):
-        sub, args = git_subcommand(segment)
-        if sub == "commit" and "--dry-run" not in args and not segment.detached:
-            return True
-    return False
+    return any(_is_commit_segment(segment) for segment in shell.split(command, dialect=dialect))
+
+
+def commit_dirs(command, dialect="bash", cwd=""):
+    """The directory each git commit of `command` runs in, in order: `cwd` moved by the `cd`s before it that still
+    hold (the guard's walk: a subshell's `cd` ends at its `)`, `cd -` and `popd` go back), then by its own
+    `git -C <dir>`s (a land line's commit runs in another checkout). After a `cd` that may not have run or
+    held (in an `if` / loop / function body, a pipe, before `||`, after `!` or `then (`), every later commit is
+    given `cwd`: its directory is not read, so it counts as here."""
+    dirs, walker, unsure = [], shell.Walker(cwd), False
+    segments = shell.split(command, dialect=dialect, cwd=cwd)
+    for i, segment in enumerate(segments):
+        here = cwd if unsure else walker.enter(segment)
+        if _is_commit_segment(segment):
+            where, argv, k = here, segment.argv, 1
+            while k < len(argv) and argv[k].startswith("-"):  # git's own options only: `commit -C <rev>` is not one
+                if argv[k] in ("-C", "-c") and k + 1 < len(argv):
+                    if argv[k] == "-C":
+                        where = shell.resolve(where, argv[k + 1])
+                    k += 2
+                else:
+                    k += 1
+            dirs.append(where)
+        if not unsure and walker.leave(segment) != here:
+            following = segments[i + 1] if i + 1 < len(segments) else None
+            piped = i > 0 and segments[i - 1].sep == "|"
+            unsure = segment.block or segment.inverted or piped or segment.sep in ("|", "||") or (
+                following is not None and following.opens > 0 and following.depth > segment.depth)  # `then (`
+    return dirs
+
+
+def _native(path):
+    """A Git Bash path (`/d/Work/x`) as Windows reads it (`d:/Work/x`); any other path unchanged."""
+    m = re.match(r"^/([A-Za-z])(/|$)", path or "") if os.name == "nt" else None
+    return "%s:/%s" % (m.group(1), path[3:]) if m else path
+
+
+def _top(path):
+    """The checkout `path` is in (git rev-parse), or None; a remote path is not touched (None: the commit counts as
+    here)."""
+    if shell.remote(path):
+        return None
+    try:
+        return git(path, "rev-parse", "--show-toplevel") if os.path.isdir(path) else None
+    except Exception:
+        return None
+
+
+def elsewhere(command, dialect, worktree):
+    """Every git commit of `command` runs, provably, in a checkout other than `worktree`'s. A commit whose
+    directory cannot be read (a variable, `--git-dir` / `--work-tree`, a git that does not answer) counts as here:
+    a commit here without its Journal leaves the Events recorded before it out of that commit, one elsewhere with
+    this Journal staged only leaves it staged."""
+    cwd = str(worktree).replace("\\", "/")
+    dirs = commit_dirs(command, dialect, cwd)
+    if not dirs or any(d == cwd for d in dirs):
+        return False
+    own = _top(str(worktree))
+    if not own:
+        return False
+    for d in dirs:
+        top = _top(_native(d))
+        if not top or os.path.normcase(top) == os.path.normcase(own):
+            return False
+    return True
 
 
 def verdict(payload):
@@ -562,10 +632,16 @@ def main(payload):
         return
     try:
         if event == "PreToolUse" and tool in SHELL_TOOLS:
-            if is_commit(tool_input.get("command"), shell.dialect_of(tool)):
-                remember_head(payload, worktree)
-                stage_journal(worktree)
-        elif event in ("PostToolUse", "PostToolUseFailure") and tool in SHELL_TOOLS:
+            dialect = shell.dialect_of(tool)
+            if is_commit(tool_input.get("command"), dialect):
+                if tool in RESULT_TOOLS:  # a Monitor commit records no `commit` Event: no PostToolUse reads it
+                    remember_head(payload, worktree)
+                # Only a commit made in this checkout takes its Journal: staged here for a commit that ran
+                # in another one (a land line's worktree), it stayed staged and rode the next `git switch` into
+                # the next branch's first commit.
+                if not elsewhere(tool_input.get("command"), dialect, worktree):
+                    stage_journal(worktree)
+        elif event in ("PostToolUse", "PostToolUseFailure") and tool in RESULT_TOOLS:
             record_shell(payload, worktree)
         elif event == "PostToolUse" and tool == "Skill" and tool_input.get("skill"):
             # Recorded as invoked, plugin prefix included (sdd:implement), with its role from

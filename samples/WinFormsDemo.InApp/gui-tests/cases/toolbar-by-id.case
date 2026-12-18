@@ -1,0 +1,9 @@
+# case: toolbar-by-id
+# ToolsWindow's toolbar buttons have a Name the in-app adapter gives as their id (UIA shows them by caption only).
+# Greet is noted, Close shuts the window and MainWindow shows what was clicked.
+include open-tools
+window ToolsWindow
+click ToolsWindow tsbGreet
+click ToolsWindow tsbClose
+window MainWindow
+assert control MainWindow.lblStatus.text == "greet"

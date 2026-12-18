@@ -1,0 +1,9 @@
+# case: toolbar-by-caption
+# ToolsWindow's toolbar buttons have no Name: the case clicks them by caption. Greet is noted, Close
+# shuts the window and MainWindow shows what was clicked.
+include open-tools
+window ToolsWindow
+click ToolsWindow "Greet"
+click ToolsWindow "Close"
+window MainWindow
+assert control MainWindow.lblStatus.text == "greet"

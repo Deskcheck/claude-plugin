@@ -1,0 +1,5 @@
+# step: open-edit-dialog
+#
+# btnEdit opens the modal EditDialog: the declared path of its catalogue.
+window MainWindow
+click MainWindow btnEdit

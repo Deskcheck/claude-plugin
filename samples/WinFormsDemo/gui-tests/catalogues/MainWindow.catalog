@@ -1,0 +1,25 @@
+# catalogue: MainWindow
+# window: 716x599
+pgcMain  18,41,680,300
+tabGeneral  22,65,672,272
+edtName  32,75,200,23
+memNotes  32,110,200,80
+grpOptions  252,75,200,120
+chkActive  262,97,170,24
+rbSmall  262,127,170,24
+rbLarge  262,157,170,24
+cmbColour  472,75,150,23
+btnSave  32,215,100,28
+btnAsk  142,215,100,28
+btnEdit  252,215,100,28
+btnOpen  362,215,100,28
+"General"  20,43,52,20
+"Details"  72,43,48,20
+pnlHit  18,351,680,170
+btnOver  89,377,120,40
+btnUnder  29,362,120,40
+pnlClip  239,362,100,50
+btnClipped  290,378,120,30
+"Unnamed"  449,372,150,23
+lblStatus  18,536,500,23
+lblEvents  528,536,170,23

@@ -18,8 +18,8 @@ the exit code is the verdict.
 
 ## Steps
 
-1. **Version.** Run `deskcheck --version`; it prints the runner's version. Refuse below 0.1.3, naming
-   both versions (for example: the runner is 0.0.9, this skill needs 0.1.3 or later), and stop. A
+1. **Version.** Run `deskcheck --version`; it prints the runner's version. Refuse below 0.1.4, naming
+   both versions (for example: the runner is 0.0.9, this skill needs 0.1.4 or later), and stop. A
    `deskcheck` that is not on PATH is at the path the project's notes give: `[agent] notes` in
    `deskcheck.toml` names that file.
 2. **The project's notes and folders.** Run `deskcheck config --resolved --json` and read `agent.notes`:
@@ -200,10 +200,11 @@ deskcheck catalogue <FormName> --attach
 It asks the application's adapter for the form's controls and writes that form's catalogue alone. It
 refuses, writing nothing, when the adapter does not answer, the form is not on screen, two controls carry
 one name, or the display fails the capture's precondition (the refusal names it). With `--attach` nothing
-is prepared, started or closed: the form must be on screen in the state its catalogue declares. A Win32 or
-Qt test build listens only when it was started with `DESKCHECK_ENDPOINT=http://127.0.0.1:8099/` in its
-environment (started without it, it is an ordinary application), so tell the developer to start it that way.
-Wait for the developer to say it ran, then read the file back - do not go on a promise.
+is prepared, started or closed: the form must be on screen in the state its catalogue declares. A test build
+with an in-app adapter (any adapter but `uia`: Delphi VCL and FMX (`http-loopback`), WinForms, WPF, Win32, Qt,
+Python, Java, Electron) listens only when it was started with `DESKCHECK_ENDPOINT=http://127.0.0.1:8099/` in
+its environment (started without it, it is an ordinary application), so tell the developer to start it that
+way. Wait for the developer to say it ran, then read the file back - do not go on a promise.
 
 A captured catalogue looks like this (lines from the DelphiDemo sample's `MainWindow.catalog`):
 

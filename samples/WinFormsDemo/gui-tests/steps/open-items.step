@@ -1,0 +1,5 @@
+# step: open-items
+#
+# Ctrl+I opens the WinForms-only ItemsWindow (a list view of 25 items): the declared path of its catalogue.
+window MainWindow
+key MainWindow Ctrl+I

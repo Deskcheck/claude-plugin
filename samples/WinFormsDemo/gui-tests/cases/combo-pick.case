@@ -1,0 +1,8 @@
+# case: combo-pick
+# Opens the colour list (red, green, blue; red is selected) and picks the second entry by keyboard.
+# The list is a drop-down: its entries are not catalogued controls, so the pick is Down, Enter.
+window MainWindow
+click MainWindow cmbColour
+key MainWindow Down
+key MainWindow Enter
+assert control MainWindow.cmbColour.text == "green"

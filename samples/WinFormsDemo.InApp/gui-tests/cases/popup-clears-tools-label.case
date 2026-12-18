@@ -1,0 +1,11 @@
+# case: popup-clears-tools-label
+# Greet is noted, then lblTools' popup menu clears it: MainWindow shows an empty result when ToolsWindow closes.
+# The in-app adapter lists the closed popup's item cmiToolsClear in ToolsWindow's own catalogue, so no popup mode.
+include open-tools
+window ToolsWindow
+click ToolsWindow tsbGreet
+include open-tools-popup
+click ToolsWindow cmiToolsClear
+click ToolsWindow tsbClose
+window MainWindow
+assert control MainWindow.lblStatus.text == ""

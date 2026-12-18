@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>WinFormsDemo</AssemblyName>
+    <RootNamespace>WinFormsDemo</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- the manifest declares PerMonitorV2 so `deskcheck doctor` can read it; Program.cs keeps its
+         SetHighDpiMode call. The analyzer's "move DPI settings out of the manifest" warning (WFO0003 in the .NET 9
+         SDK, formerly WFAC010) is therefore expected. -->
+    <NoWarn>$(NoWarn);WFO0003;WFAC010</NoWarn>
+    <!-- A machine with only a later .NET Desktop Runtime still starts it (the next major found, as WinFormsDemo.InApp). -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <!-- Known-defect builds for a deliberate red: -p:DeskcheckDefect=value|finalbox builds a known defect;
+       the default build has none, and no release part passes the property. -->
+  <PropertyGroup Condition="'$(DeskcheckDefect)' == 'value'">
+    <DefineConstants>$(DefineConstants);DEFECT_VALUE</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(DeskcheckDefect)' == 'finalbox'">
+    <DefineConstants>$(DefineConstants);DEFECT_FINALBOX</DefineConstants>
+  </PropertyGroup>
+  <Target Name="DeskcheckDefectKnown" BeforeTargets="CoreCompile"
+          Condition="'$(DeskcheckDefect)' != '' and '$(DeskcheckDefect)' != 'value' and '$(DeskcheckDefect)' != 'finalbox'">
+    <Error Text="DeskcheckDefect '$(DeskcheckDefect)' is not a defect of this sample: value or finalbox" />
+  </Target>
+
+</Project>

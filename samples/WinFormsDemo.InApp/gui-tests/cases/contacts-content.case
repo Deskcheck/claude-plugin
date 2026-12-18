@@ -1,0 +1,12 @@
+# case: contacts-content
+# What the Details tab shows, read through the in-app adapter's content operation: the contacts grid grdContacts.
+# The grid is on a page that is not shown at start (its window does not exist yet, so it has no content), so the
+# case opens the tab by its header first. It changes nothing but the active tab; check-and-radio, next in the suite,
+# starts a fresh application.
+window MainWindow
+click MainWindow "Details"
+assert content MainWindow.grdContacts.count == 3
+assert content MainWindow.grdContacts.header == "Name | Phone"
+assert content MainWindow.grdContacts.row[2] == "Ben | 102"
+assert content MainWindow.grdContacts.cell[3,Phone] == 103
+assert content MainWindow.grdContacts.column[Name] == "Ada, Ben, Cleo"

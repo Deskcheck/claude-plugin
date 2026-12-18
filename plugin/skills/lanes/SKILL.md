@@ -7,7 +7,8 @@ description: Use to create the Deskcheck fleet's VMs (lanes) from the golden ima
 
 This skill creates the VMs runs go to, `DESKCHECK-GUI-01` and on (`DESKCHECK-<G>-01` and on in a named lane
 group), each a clone of the golden image, and writes what the project and this machine need to reach them.
-It works from the project's root and is safe to run again: a lane already there is kept, never removed.
+It works from the project's root and is safe to run again: a lane with its `golden-idle` is kept, never
+removed; one whose clone stopped before it is cloned again from scratch.
 Every question goes through `AskUserQuestion`, one decision per question.
 
 Every script prints one JSON object. A refusal prints nothing on stdout and an envelope
@@ -62,7 +63,8 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    (an empty `-Group ""` is dropped by a PowerShell host and the script fails). The first run has no `-Group`.
    The lane group a named group (the pin, the first output's `project_group`, or a group the developer asked
    for whose golden lists the project): run this script again with `-Group "<group>"`, and judge everything
-   below - `fleet`, `golden`, `lanes`, `cores_per_vm`, `scaling`, `regional_format` - from that second output
+   below - `fleet`, `golden`, `lanes`, `cores_per_vm`, `scaling`, `display_language`, `rdp_probe`,
+   `regional_format` - from that second output
    only; the first output's fields are the default group's, which may be a fleet built by hand that this group
    does not touch. A project more than one golden lists is, in the second output, the named group's
    (`project_group`), which the project's step for its lanes needs. Skipped groups that
@@ -85,7 +87,9 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    it. Otherwise ask with `AskUserQuestion` "At what display scaling should this group's lanes run?", the
    options `100 % (Recommended)`, `125 %` and `150 %`, and say in one line that the gate and the default group
    stay at 100 %, and that suites sent to this group need catalogues captured at that scaling. A lane keeps
-   the scaling of its golden-idle: `setup.scaling_differs` means the group's lanes already run at another one.
+   the scaling of its golden-idle: `setup.scaling_differs` means the group's finished lanes already run at
+   another one (a lane whose clone stopped before golden-idle refuses none of these settings: the lanes
+   phase removes it and clones it from scratch with them, so nothing that stopped clone set stays).
    The answer is `<scaling>` below.
 
    **Regional format** (a named group only; the default group runs en-US and gets no `-RegionalFormat`). The
@@ -100,14 +104,35 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    example) - then `None - keep en-US` and Other, as `/deskcheck:golden` recommended this group for it. Say
    in one line that it sets the number, date and time formats of every lane in the group, and that catalogues
    and expected values need to be captured under it. A lane keeps the format of its golden-idle:
-   `setup.regional_format_differs` means the group's lanes already run at another one; show its remedy
-   without running it: a lane is off between runs, so for each lane, while no run holds it (`-Health`
+   `setup.regional_format_differs` means the group's finished lanes already run at another one; show its
+   remedy without running it: a lane is off between runs, so for each lane, while no run holds it (`-Health`
    shows no lease over it), first restore its golden-idle - the one `Get-VMSnapshot -VMName <lane>` lists:
    `golden-idle`, or `golden-idle-new` or `-old` after a re-take that stopped - and start it
    (`Restore-VMSnapshot -VMName <lane> -Name <the golden-idle checkpoint Get-VMSnapshot lists>
    -Confirm:$false`, then `Start-VM <lane>`), then
    `take-golden-idle.ps1 -Force -RegionalFormat <asked> -Name <lane>`. The answer is `<regional format>`
    below.
+
+   **Display language** (a named group only; the default group runs en-US and gets no `-DisplayLanguage`).
+   The group has lanes: their Windows display language is `display_language`, else none; say it, ask
+   nothing, use it (none: pass nothing). Otherwise ask with `AskUserQuestion` "In which Windows display
+   language should this group's lanes run?", the options `None - keep en-US (Recommended)` and Other (a
+   language tag such as `uk-UA`). Say in one line that it changes the text of every window Windows draws in
+   the group's lanes (message boxes, common dialogs), so catalogues and expected texts need to be captured
+   under it. A language other than en-US needs its Windows language pack in the golden: a golden built for
+   it (`/deskcheck:golden -Group <group> -DisplayLanguage <tag>`, which installs the pack from the machine
+   file's `[fleet.language_packs.<tag>]` table). A golden that already holds the language needs no table. A
+   lane keeps the display language of its golden-idle: `setup.display_language_differs` means the group's
+   finished lanes already run in another one; show its remedy as given. When the golden holds the asked
+   language it is the re-take of each lane's golden-idle, as for the regional format, with
+   `take-golden-idle.ps1 -Force -DisplayLanguage <asked> -Name <lane>`; when it does not, it is the
+   language written into the group's table, `/deskcheck:golden -Group <group> -Replace` (the pack installed,
+   the lanes removed), then this skill again. The answer is `<display language>` below.
+
+   **RDP probe** (a named group only). Ask nothing: `rdp_probe` true passes `-RdpProbe`, else nothing. Pass
+   it on a group without it only when the developer asks for the desktop-over-RDP probe in its lanes; a lane
+   gets it only when it is cloned, so `setup.rdp_probe_differs` means the group's finished lanes were made
+   without it: say so, and go on without it.
 3. **How many fit, then how many to make.**
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
@@ -122,46 +147,62 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    why from the limiting resource's numbers and what would make room, create none, and stop (the rule for a
    stop before step 6, above); no fleet readiness record is written. On a machine with one small data drive,
    what makes room for disk may be a lower `disk_reserve_gb` in the group's table, no lower than the golden's
-   disk chain plus its child disks, which the seal wants free. A line on stderr that names `disk_reserve_gb`
-   means its value was not used: say so. Otherwise ask how many lanes with `AskUserQuestion`, the default the
-   capacity's `vms` (the first option, marked recommended), the options 1 to `vms` up to 4, and the lanes
-   already there counted in: the number is how many lanes there are to be.
+   disk chain plus its child disks, which the seal wants free. Whatever `vms` is, `previous` not null means
+   old goldens a golden build kept (`.previous`, ReadOnly) fill that drive: name each `files` path, the
+   `size_gb` and `vms_without_them`, and say the developer may delete them by hand to make room; never delete
+   them yourself. A line on stderr that names `disk_reserve_gb` means its value was not used: say so.
+   Otherwise ask how many lanes with `AskUserQuestion`, the default the capacity's `vms` (the first option,
+   marked recommended), the options 1 to `vms` up to 4, and the lanes already there counted in: the number is
+   how many lanes there are to be.
 4. **The lanes.**
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/New-DeskcheckLanes.ps1" -Mode Show -Count <n> [-Group "<group>" -Scaling <scaling> [-RegionalFormat <regional format>]] -CoresPerVm <cores>
+   powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/New-DeskcheckLanes.ps1" -Mode Show -Count <n> [-Group "<group>" -Scaling <scaling> [-RegionalFormat <regional format>] [-DisplayLanguage <display language>] [-RdpProbe]] -CoresPerVm <cores>
    ```
 
    No `create`: the lanes are there; say so and go to step 5. Otherwise show the lanes to create and their
    addresses, and the machine file whose `[fleet]` table is set (`machine_file`; for a named group its
    `[fleet.groups.<g>]` table, and `[fleet]` is left as it is). `unfinished` names lanes whose clone stopped
-   before their `golden-idle` checkpoint: the phase finishes them, as it creates the others. Say that the one
-   administrator prompt is for the lanes phase (the clones, each started once for its `golden-idle`
-   checkpoint, and the machine file), or, when the line below answers `elevated` true, that this runs
-   elevated already, no administrator prompt:
+   before their `golden-idle` checkpoint: the phase removes them and clones them again from scratch, as it
+   creates the others. Say that the one administrator prompt is for the lanes phase (the clones, each
+   started once for its `golden-idle` checkpoint, and the machine file), or,
+   when the line below answers `elevated` true, that this runs elevated already, no administrator prompt:
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Invoke-DeskcheckElevated.ps1" -Phase lanes -Check
    ```
 
-   Then write the arguments `{"Count": <n>, "Group": "<group>", "CoresPerVm":
-   <cores>, "Scaling": <scaling>, "RegionalFormat": "<regional format>"}` (no `"Group"` and no `"Scaling"` for
-   the default group, no `"RegionalFormat"` when none), and run it in the background, since a clone takes
-   minutes and the tool would time out:
+   Then write the arguments `{"Count": <n>, "Group": "<group>", "CoresPerVm": <cores>, "Scaling": <scaling>,
+   "RegionalFormat": "<regional format>", "DisplayLanguage": "<display language>", "RdpProbe": true}` (no
+   `"Group"` and no `"Scaling"` for the default group, no `"RegionalFormat"` or `"DisplayLanguage"` when
+   none, no `"RdpProbe"` without it), and run it in the background, since a clone takes minutes and the tool
+   would time out:
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Invoke-DeskcheckElevated.ps1" -Phase lanes -ArgumentsPath "<arguments json>"
    ```
 
-   Report the `result`'s `lanes` and `created`. `setup.count_over_capacity`: show `details.capacity` and ask
-   again. `setup.lanes_step_failed`: name `details.lane` and show the log's last lines, and stop (the lanes
-   cloned before it are recorded: the rule for a stop before step 6, above).
+   Report the `result`'s `lanes` and `created`. `setup.count_over_capacity`: show `details.capacity` (its
+   `previous` as in step 3) and ask again. `setup.lanes_step_failed`: name `details.lane` and show the log's
+   last lines, and stop (the lanes cloned before it are recorded: the rule for a stop before step 6, above).
    `setup.cores_differ`: the lanes there have another processor count; show `details.set_clone_vcpu` as
    given, without running it, and ask again with the count they have. `setup.regional_format_default_group`:
    the default group runs en-US; ask for a named group or none. `setup.regional_format_differs`: as above.
+   `setup.display_language_default_group` and `setup.rdp_probe_default_group`: the same for a display
+   language and the RDP probe. `setup.display_language_differs` and `setup.rdp_probe_differs`: as above.
+   `setup.display_language_no_pack`: the machine file has no `[fleet.language_packs.<tag>]` table for the
+   language (the message names it); no lane was cloned. Say the developer adds that table (its cabs on a local
+   volume: the elevated golden phase does not see mapped network drives), then runs
+   `/deskcheck:golden -Group <group> -DisplayLanguage <tag>`, which installs the pack, then this skill again.
+   `setup.display_language_not_in_golden`: the group's golden does not hold the language
+   (`details.golden_languages` lists what it holds); no lane was cloned. Run the golden skill for this group
+   with `-DisplayLanguage <tag>` (it rebuilds the golden with the pack and records the language), then this
+   skill again.
+   `setup.language_pack_invalid`: a `[fleet.language_packs.<tag>]` table cannot be read; the message names
+   it. The developer fixes it, then runs this skill again.
 
 5. **The project's way in.**
 
@@ -222,7 +263,8 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    or the hook could not be started); show its message, give the Write command below for later, and go on to
    step 7: this refusal does not stop the run. `hook` null: the project has no
    `gui-tests/fleet/new-lanes.ps1`; say so in one line and go on. Name each of `left_out` with its `why`
-   (`unfinished`: its clone stopped before `golden-idle`, and the next `/deskcheck:lanes` finishes it;
+   (`unfinished`: its clone stopped before `golden-idle`, and the next `/deskcheck:lanes` clones it again from
+   scratch;
    `not_read`: Hyper-V faulted on it, its `fault`), and when any is `not_read`, give the Write command below
    to run once Hyper-V answers. `lanes` empty: no finished lane to take; say so and go on. Otherwise say that
    it runs the project's own step on `lanes` (it skips a lane that has it and leaves each at its

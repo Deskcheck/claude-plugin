@@ -1,0 +1,6 @@
+# catalogue: DropWindow
+# window: 356x239
+# path: open-drop
+lstDropMove  18,41,150,139
+lstDropBox  188,41,150,139
+lblDrop  18,196,320,23

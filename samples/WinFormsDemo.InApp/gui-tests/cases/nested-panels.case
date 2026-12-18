@@ -1,0 +1,11 @@
+# case: nested-panels
+# Two panels named pnlBox, one inside the other with a nameless panel between: /pnlBox is the outer one,
+# pnlBox/pnlBox the inner one. A click on /pnlBox lands on the nameless panel (no segment, skipped by the
+# guard). Last in the suite: it ends with ToolsWindow open, and the run closes the application.
+include open-tools
+window ToolsWindow
+click ToolsWindow pnlBox/pnlBox
+click ToolsWindow /pnlBox
+assert control ToolsWindow./pnlBox.visible == true
+assert control ToolsWindow.pnlBox/pnlBox.visible == true
+assert control ToolsWindow.lblTools.text == "inner outer"

@@ -26,7 +26,7 @@ NONE = "none"
 GUI_KINDS = RUNNER_VERBS + (APP_START, UIA_DUMP)
 PROTECTED_KINDS = (READINESS_RECORD, PLUGIN_ENABLEMENT)
 
-SHELL_TOOLS = ("Bash", "PowerShell")
+SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")  # Monitor runs its command in the Bash tool's shell
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 # Every program the Journal guard reads as a writer, copier, mover, deleter, rollback or chain (fastpath.py's
 # GUARD_PROGRAMS: a test keeps the two equal; this package never imports the Journal's).
@@ -116,6 +116,7 @@ FLEET_COMMANDS = frozenset(n.lower() for n in (
     "Test-GuiFleetVmMerging", "Assert-GuiFleetLaneNotHeld",
     "Get-GuiFleetOtherAppBuilds", "Get-GuiFleetSealProcessNames",
     "Format-GuiFleetGoldenLine", "ConvertTo-GuiFleetProvenanceJson", "Add-GuiFleetServiceAce",
+    "Get-GuiFleetCheckpointRecord", "Format-GuiFleetCheckpointLine",
     "New-GuiFleetDatabaseEnginesRecord", "Read-GuiFleetDatabaseEnginesRecord", "Merge-GuiFleetShardExitCodes",
     "Get-GuiFleetEngineFamilies", "Resolve-GuiFleetEngineInstall", "New-GuiFleetDatabaseMachineFile",
     "Assert-GuiFleetDatabaseLogin",
@@ -130,6 +131,9 @@ FLEET_COMMANDS = frozenset(n.lower() for n in (
     "Get-GuiFleetGuestScalingState",
     "Resolve-GuiFleetGuestRegionalFormat", "Get-GuiFleetRegionalFormatCheckSkip", "Get-GuiFleetGuestRegionalFormat",
     "Set-GuiFleetGuestRegionalFormat",
+    "Resolve-GuiFleetGuestDisplayLanguage", "Get-GuiFleetGuestDisplayLanguage", "New-GuiFleetDisplayLanguageTaskScript",
+    "Set-GuiFleetGuestDisplayLanguage", "Get-GuiFleetGuestLanguages", "Install-GuiFleetGuestLanguagePack",
+    "Get-GuiFleetRdpProbeNames", "New-GuiFleetRdpProbeLauncherText", "Enable-GuiFleetGuestRdpProbe",
     "Get-GuiFleetCatalogueVersions", "Resolve-GuiFleetSeedChoice", "Test-GuiFleetPushPlanHolds",
     "Resolve-GuiFleetSeedChoiceAfterLease", "Get-GuiFleetRunSeedPath", "Test-GuiFleetPushPlanExcludes",
     "Get-GuiFleetGitIgnoreSource", "New-GuiFleetSeedBuildMarkerRecord", "Request-GuiFleetSeedBuildMarker",
@@ -444,9 +448,19 @@ def inner_command(words, segment):
     return None
 
 
+def remote(path):
+    """True for a path that starts with two separators: a UNC or device path. The rule runs before the permission
+    decision and never opens one: that would contact another machine, which may be sent the developer's credentials.
+    The same rule as deskcheck_journal.shell.remote (a test keeps the two equal; this package never imports the
+    Journal's)."""
+    return bool(re.match(r"^[\\/]{2}", path or ""))
+
+
 def read_script(path):
     """A script's text for the classifier: UTF-8 (a byte-order mark tolerated, a stray byte replaced), or None when it
-    cannot be read, is no file, or is over SCRIPT_LIMIT bytes."""
+    cannot be read, is remote, is no file, or is over SCRIPT_LIMIT bytes."""
+    if remote(path):
+        return None
     try:
         with open(path, "rb") as f:
             data = f.read(SCRIPT_LIMIT + 1)
@@ -460,7 +474,9 @@ def read_script(path):
 def project_name(path):
     """The name of what `dotnet run --project <path>` builds, lower case: the project file's <AssemblyName>, else its
     file name without the extension. `path` is a project file or a folder that holds exactly one (as dotnet run
-    requires); None when there is none or it cannot be read."""
+    requires); None when there is none, it is remote or it cannot be read."""
+    if remote(path):
+        return None
     try:
         if os.path.isdir(path):
             found = [n for n in os.listdir(path) if n.lower().endswith(PROJECT_EXTENSIONS)]

@@ -1,0 +1,9 @@
+# case: late-close-owner-next
+# The case after the one that committed: its first action goes to MainWindow. On a Runner that let the previous
+# case pass while the window was still open, this key hits the covering LateCloseWindow. The commit closed the
+# window, so lblStatus reads "committed".
+# MainWindow does not handle Down: the key is deliberately inert. It only has to reach the owner while the closing
+# window may still be up, so it changes nothing when it lands where it should.
+key MainWindow Down
+window MainWindow
+assert control MainWindow.lblStatus.text == "committed"

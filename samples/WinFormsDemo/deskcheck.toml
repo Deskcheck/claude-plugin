@@ -1,0 +1,20 @@
+[deskcheck]
+format = 1
+tests  = "gui-tests"
+cases  = ["gui-tests/cases"]
+
+[app]
+exe         = "bin/Release/net9.0-windows/WinFormsDemo.exe"
+process     = "WinFormsDemo"
+adapter     = "uia"
+main_window = "MainWindow"
+startup_timeout_s = 30
+
+# No [session]: the demo has no login, so nobody is signed in and no default_user is needed.
+
+[conformance]
+# Conformance check 4 starts the application a second time with these arguments added (another
+# language and other data: the ids must stay, a caption must change); check 5 locates the shared points of
+# gui-tests/conformance/hit-points.json.
+second_args = ["--lang", "fr", "--data", "alt"]
+hit_points  = "gui-tests/conformance/hit-points.json"

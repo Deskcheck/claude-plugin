@@ -1,0 +1,16 @@
+# case: drop-box
+# fresh-preparation: true
+#
+# A drop onto an OLE drop target whose DragDrop handler asks a modal box: Explorer waits in its drag loop until the
+# handler returns, so the drop hands over to the `answer` line, and Explorer's window closes once the box goes. The
+# second drop acts on the form underneath and first checks that the held Explorer window closed; the case's end
+# would check it too. The click right after the answer acts while the held Explorer window may still be closing,
+# and its check finds lstDropMove under the point.
+include open-drop
+window DropWindow
+drop DropWindow lstDropBox "Box-01.txt"
+answer save-changes yes
+click DropWindow lstDropMove
+assert control DropWindow.lblDrop.text == "box yes: Box-01.txt"
+drop DropWindow lstDropMove "Move-02.txt"
+assert control DropWindow.lblDrop.text == "move: Move-02.txt (moved)"

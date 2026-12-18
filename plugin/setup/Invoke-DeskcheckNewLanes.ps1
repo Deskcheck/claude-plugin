@@ -25,8 +25,8 @@
       made and usable, its first run may be slower.
 
   The lanes: without -Lanes the script reads the group's lanes (-Group; '' the default group) with
-  Get-DeskcheckFleetState.ps1, the same reader the lanes skill's step 1 runs, and takes each lane whose golden_idle
-  is true and golden_idle_fault null (a finished lane). The others are in left_out as {name, why: "unfinished"}
+  Get-DeskcheckFleetState.ps1, the same reader the lanes skill's step 1 runs, and takes each finished lane
+  (Test-StateLaneFinished: golden_idle not false) whose golden_idle_fault is null. The others are in left_out as {name, why: "unfinished"}
   (its clone stopped before golden-idle) or {name, why: "not_read", fault} (Hyper-V faulted on the question). Hyper-V
   not enabled, or this account not in Hyper-V Administrators (no VM can be seen), or a state read that fails or
   refuses (setup.no_group, setup.bad_storage, ...) is refused with setup.new_lanes_failed (its details name the
@@ -156,7 +156,7 @@ if ($hook -and -not $byHand) {
     foreach ($lane in @($state.lanes | Where-Object { $null -ne $_ })) {
         $fault = Get-Property $lane 'golden_idle_fault'
         if ($fault) { $leftOut += [ordered]@{ name = [string]$lane.name; why = 'not_read'; fault = [string]$fault } }
-        elseif ($lane.golden_idle -ne $true) { $leftOut += [ordered]@{ name = [string]$lane.name; why = 'unfinished' } }
+        elseif (-not (Test-StateLaneFinished $lane)) { $leftOut += [ordered]@{ name = [string]$lane.name; why = 'unfinished' } }
         else { $names += [string]$lane.name }
     }
 }

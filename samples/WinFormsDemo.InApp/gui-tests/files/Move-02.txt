@@ -1,0 +1,1 @@
+Dropped onto DropWindow.lstDropMove after the box of drop-box: the drop that checks the held Explorer window closed.

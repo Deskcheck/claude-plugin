@@ -1,0 +1,11 @@
+{
+  "window": "MainWindow",
+  "points": [
+    { "name": "overlap-topmost", "at": { "control": "btnOver",    "dx": 6,   "dy": 6 },  "expect": { "id": "btnOver" } },
+    { "name": "under-only",      "at": { "control": "btnUnder",   "dx": 5,   "dy": 20 }, "expect": { "id": "btnUnder" } },
+    { "name": "hidden-skipped",  "at": { "control": "btnUnder",   "dx": 30,  "dy": 20 }, "expect": { "id": "btnUnder" } },
+    { "name": "clipped-not-hit", "at": { "control": "btnClipped", "dx": 100, "dy": 15 }, "expect": { "id": "pnlHit" } },
+    { "name": "climb-from-anon", "at": { "control": "pnlHit", "fixture": "anon-label-centre" }, "expect": { "id": "pnlHit" } },
+    { "name": "embedded-group",  "at": { "control": "rbSmall",    "dx": 8,   "dy": 12 }, "expect": { "id": "rbSmall", "window": "MainWindow" } }
+  ]
+}

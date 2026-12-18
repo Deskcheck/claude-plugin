@@ -1,0 +1,12 @@
+# case: menu-closes-tools
+# Greet through the menu, then mnuTools > mnuToolsMore > mnuToolsMoreClose (a submenu two levels down) shuts the
+# window; MainWindow shows what was clicked. Every item by its id.
+include open-tools
+window ToolsWindow
+click ToolsWindow mnuTools
+click ToolsWindow mnuToolsGreet
+click ToolsWindow mnuTools
+click ToolsWindow mnuToolsMore
+click ToolsWindow mnuToolsMoreClose
+window MainWindow
+assert control MainWindow.lblStatus.text == "greet"

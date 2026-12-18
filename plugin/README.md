@@ -130,8 +130,9 @@ not let an agent's host GUI action through without the test author: a run, a rec
 check against the live application, an adapter conformance run, a UIA dump (code that loads or calls UI
 Automation; its name in a string or a comment is none), or starting the application under test that the project's
 `deskcheck.toml` names (`[app] exe`, `[app] process`, or `DESKCHECK_APP_EXE` and `DESKCHECK_APP_PROCESS` in the
-hook's environment, which override them as they do for the runner). The rule judges the Bash and PowerShell tools'
-commands, in the main session and in a subagent; nested shells (`cmd /c` and Git Bash's `cmd //c`,
+hook's environment, which override them as they do for the runner). The rule judges the Bash, PowerShell and
+Monitor tools' commands (Monitor runs its command in the Bash tool's shell), in the main session and in a subagent;
+nested shells (`cmd /c` and Git Bash's `cmd //c`,
 `powershell -Command`, `-File` and `-EncodedCommand` in any prefix PowerShell accepts, `pwsh`, `bash -c`, `Invoke-Expression`);
 `Start-Process`, `start`, `explorer` and `Invoke-Item`, for the runner too; grouping and substitution (`( )`,
 `$( )`), prefixes (`env`, `timeout`, `xargs`, `FOO=1`), loop keywords, a variable the command sets to the runner
@@ -159,8 +160,9 @@ check says so only where it matters: on a machine with a fleet readiness record,
 a project that turns it on (`record = true` in a local `deskcheck.local.toml`). Where it cannot run (no
 Python, an older one, an error or a time-out), the agent's host GUI actions are not refused, and a check at the
 start of each session, or the first call where the rule failed, tells the agent and the test author that the rule
-is not enforced on this machine and why. The same check warns when the plugin is enabled twice (for the user and
-in the project's settings), so every hook runs twice; when a record exists in a folder not owned by Administrators
+is not enforced on this machine and why. The same check warns when the plugin is enabled under two names (say
+`deskcheck@deskcheck` and `deskcheck@github-deskcheck`), so every hook runs twice; one name enabled both for the user
+and in the project's settings is one copy; when a record exists in a folder not owned by Administrators
 (SYSTEM and TrustedInstaller also count), whose owner can delete the record; and it deletes the rule's session
 folders (in `%TEMP%\deskcheck-hostrule`) older than 7 days.
 

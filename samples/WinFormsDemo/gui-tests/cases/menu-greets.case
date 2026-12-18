@@ -1,0 +1,10 @@
+# case: menu-greets
+# The Tools menu has no AutomationId under UIA: the case opens it and clicks Greet by caption path, then closes
+# ToolsWindow with its toolbar, and MainWindow shows what was clicked.
+include open-tools
+window ToolsWindow
+click ToolsWindow "Tools"
+click ToolsWindow "Tools"/"Greet"
+click ToolsWindow "Close"
+window MainWindow
+assert control MainWindow.lblStatus.text == "greet"

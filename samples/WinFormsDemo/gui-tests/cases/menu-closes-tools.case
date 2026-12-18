@@ -1,0 +1,12 @@
+# case: menu-closes-tools
+# Greet through the menu, then Tools > More > Close (a submenu two levels down) shuts the window; MainWindow
+# shows what was clicked.
+include open-tools
+window ToolsWindow
+click ToolsWindow "Tools"
+click ToolsWindow "Tools"/"Greet"
+click ToolsWindow "Tools"
+click ToolsWindow "Tools"/"More"
+click ToolsWindow "Tools"/"More"/"Close"
+window MainWindow
+assert control MainWindow.lblStatus.text == "greet"

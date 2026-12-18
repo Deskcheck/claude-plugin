@@ -1,0 +1,7 @@
+# catalogue: EditDialog
+# window: 338x157
+# scale: 125
+# path: open-edit-dialog
+edtValue  19,53,300,27  edit
+btnOk  139,108,85,28  button
+btnCancel  234,108,85,28  button

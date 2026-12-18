@@ -1,0 +1,1 @@
+Dropped onto DropWindow.lstDropMove, which takes it as a move: the per-run copy disappears.

@@ -1,0 +1,77 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The WinFormsDemo source, built with DESKCHECK: Program.Main starts the in-app WinForms adapter. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>WinFormsDemo</AssemblyName>
+    <RootNamespace>WinFormsDemo</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ApplicationManifest>..\WinFormsDemo\app.manifest</ApplicationManifest>
+    <!-- As WinFormsDemo.csproj: the manifest declares PerMonitorV2 and Program.cs keeps its SetHighDpiMode call. -->
+    <NoWarn>$(NoWarn);WFO0003;WFAC010</NoWarn>
+    <DefineConstants>$(DefineConstants);DESKCHECK</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- A machine with only a later .NET (an SDK 10 and its Desktop Runtime) still starts the sample: without it, a
+         net9.0 build asks for Microsoft.WindowsDesktop.App 9 and never starts there. Major takes 9 where it is installed,
+         else the lowest later major. -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+
+  <!-- The DPI-unaware build: dotnet build -c Release -p:DemoDpiMode=Unaware -o <a folder of its own>.
+       WinFormsDemo.Unaware.manifest has no DPI block, and DEMO_DPI_UNAWARE makes Program.cs call
+       SetHighDpiMode(HighDpiMode.DpiUnaware) instead of PerMonitorV2. Its own obj folder. -->
+  <PropertyGroup Condition="'$(DemoDpiMode)' == 'Unaware'">
+    <ApplicationManifest>WinFormsDemo.Unaware.manifest</ApplicationManifest>
+    <DefineConstants>$(DefineConstants);DEMO_DPI_UNAWARE</DefineConstants>
+    <IntermediateOutputPath>obj\unaware\$(Configuration)\</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\WinFormsDemo\*.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- The adapter. In this repository: the adapter's project. From an unpacked Deskcheck release (the samples\ folder
+       of deskcheck-<version>.zip, or the release /deskcheck:setup installed): build with
+       -p:DeskcheckReleaseRoot=<the release folder> (or set DESKCHECK_RELEASE_ROOT), and the adapter is the package in
+       its nuget\ folder at the version its deskcheck-release.json names. -->
+  <PropertyGroup>
+    <LangVersion>13.0</LangVersion>
+    <DeskcheckReleaseRoot Condition="'$(DeskcheckReleaseRoot)' == ''">$(DESKCHECK_RELEASE_ROOT)</DeskcheckReleaseRoot>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(DeskcheckReleaseRoot)' != ''">
+    <!-- A -p: value is a global property the project cannot change: the folder with its trailing slash is its own. -->
+    <DeskcheckReleaseFolder>$([MSBuild]::EnsureTrailingSlash('$(DeskcheckReleaseRoot)'))</DeskcheckReleaseFolder>
+    <DeskcheckReleaseMarker>$(DeskcheckReleaseFolder)deskcheck-release.json</DeskcheckReleaseMarker>
+    <DeskcheckVersion Condition="Exists('$(DeskcheckReleaseMarker)')">$([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('$(DeskcheckReleaseMarker)')), '(?s)^.*?"version"\s*:\s*"([^"]+)".*$', '$1'))</DeskcheckVersion>
+    <RestoreAdditionalProjectSources>$(RestoreAdditionalProjectSources);$(DeskcheckReleaseFolder)nuget</RestoreAdditionalProjectSources>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(DeskcheckReleaseRoot)' == ''">
+    <ProjectReference Include="..\..\src\Deskcheck.Adapters.WinForms\Deskcheck.Adapters.WinForms.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(DeskcheckReleaseRoot)' != '' and '$(DeskcheckVersion)' != ''">
+    <PackageReference Include="Deskcheck.Adapters.WinForms" Version="$(DeskcheckVersion)" />
+  </ItemGroup>
+
+  <!-- Before restore: a release folder without its marker or without the adapter package of its version is named,
+       rather than left to a package-not-found error. -->
+  <Target Name="DeskcheckCheckReleaseRoot" BeforeTargets="Restore;_GenerateRestoreProjectSpec;CollectPackageReferences;Build"
+          Condition="'$(DeskcheckReleaseRoot)' != ''">
+    <Error Condition="!Exists('$(DeskcheckReleaseMarker)')"
+           Text="DeskcheckReleaseRoot $(DeskcheckReleaseRoot) has no deskcheck-release.json: name the folder the Deskcheck release archive was unpacked to." />
+    <Error Condition="!Exists('$(DeskcheckReleaseFolder)nuget\Deskcheck.Adapters.WinForms.$(DeskcheckVersion).nupkg')"
+           Text="DeskcheckReleaseRoot $(DeskcheckReleaseRoot) has no nuget\Deskcheck.Adapters.WinForms.$(DeskcheckVersion).nupkg: the release folder is not whole." />
+  </Target>
+
+  <!-- Outside this repository with no release named: the adapter's project is not there, so the build says how to name
+       the release, rather than failing on a missing project reference. -->
+  <Target Name="DeskcheckNeedReleaseRoot" BeforeTargets="Restore;_GenerateRestoreProjectSpec;CollectPackageReferences;Build"
+          Condition="'$(DeskcheckReleaseRoot)' == '' and !Exists('..\..\src\Deskcheck.Adapters.WinForms\Deskcheck.Adapters.WinForms.csproj')">
+    <Error Text="This sample builds against a Deskcheck release: dotnet build -c Release -p:DeskcheckReleaseRoot=&lt;the release folder&gt; (or set DESKCHECK_RELEASE_ROOT); see README.md." />
+  </Target>
+
+</Project>

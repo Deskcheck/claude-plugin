@@ -1452,10 +1452,16 @@ def has_work(root, branch, ignore=None, journal_dir=None):
 
 
 def auto_skipped(config, branch):
-    """`[journal] auto_start` is on and `branch` starts with one of its `auto_start_skip` prefixes (a land line): the
-    project keeps no Journal there."""
-    return bool(config and config.get("auto_start") and branch and
-                any(branch.startswith(p) for p in config.get("auto_start_skip") or []))
+    """`branch` starts with one of the `[journal] auto_start_skip` prefixes (a land line): the project keeps no Journal
+    there, whether `auto_start` is on or not. The one copy of the rule: expects_journal and the session-start
+    hint (timing) both ask it."""
+    return bool(config and branch and any(branch.startswith(p) for p in config.get("auto_start_skip") or []))
+
+
+def expects_journal(root, config, branch):
+    """The branch keeps a Journal at all: a branch, not the default one, no `[journal] auto_start_skip` prefix (a land
+    line, auto_skipped). Whether this machine records there is another question (`blocked_reason`)."""
+    return bool(branch) and not auto_skipped(config, branch) and not is_default_branch(root, branch)
 
 
 def auto_start(agent, worktree=None, edited=None):
@@ -1468,10 +1474,10 @@ def auto_start(agent, worktree=None, edited=None):
         journal = Journal(worktree)
         if not journal.branch or journal.blocked_reason() or not journal.config.get("auto_start"):
             return None
-        if auto_skipped(journal.config, journal.branch):
-            return None
         refused = journal.marker.with_suffix(".autostart-refused")
-        if journal.present() or refused.exists() or is_default_branch(journal.root, journal.branch):
+        if journal.present() or refused.exists():
+            return None
+        if not expects_journal(journal.root, journal.config, journal.branch):  # may ask git: after the file checks
             return None
         ignore = None
         if edited:
@@ -1489,14 +1495,37 @@ def auto_start(agent, worktree=None, edited=None):
         return None
 
 
-def status(worktree=None):
-    """Never raises."""
+def _startable(journal):
+    """`start` would take the branch: its feature-start passes the same check, the project's summary patterns
+    included (a branch name a pattern refuses never gets a Journal)."""
+    commit = (_git(journal.root, "rev-parse", "HEAD") or "").strip()
+    try:
+        _validate("feature-start", "status", None, None, {"branch": journal.branch, "commit": commit, "schema": 1},
+                  summary_patterns(journal.config))
+    except TelemetryError:
+        return False
+    return True
+
+
+def status(worktree=None, expected=False):
+    """Never raises. `expected=True` (the `status` command) adds `expected`: the branch keeps a Journal at all
+    (expects_journal, and `start` would take it) - a task list's coverage check reports a branch with `reason`
+    no_journal only where it is true; and, for such a branch, `work`: has_work's answer (a branch with no work yet
+    gets its Journal at its first edit). The hooks leave both out: they may run git, which a hook does once at most."""
     journal = Journal(worktree)
     out = {"branch": journal.branch, "journal": None, "recording": False, "last_id": None,
            "reason": None}
+    if expected:
+        out["expected"] = False
     if not journal.branch:
         out["reason"] = "no_branch"
         return out
+    if expected:
+        try:
+            out["expected"] = (expects_journal(journal.root, journal.config, journal.branch)
+                               and _startable(journal))
+        except Exception:  # never raises: an unknown answer is no expectation
+            out["expected"] = False
     if journal.exists():
         out["journal"] = journal.rel
         try:
@@ -1507,6 +1536,11 @@ def status(worktree=None):
     if reason:
         out["reason"] = reason
     out["recording"] = out["reason"] is None
+    if expected and out["expected"] and out["reason"] == "no_journal":
+        try:
+            out["work"] = has_work(journal.root, journal.branch, None, journal.rel.rpartition("/")[0] or None)
+        except Exception:  # never raises: unknown work is work, as has_work dates an unknown start late
+            out["work"] = True
     return out
 
 
@@ -1618,7 +1652,7 @@ def main(argv, out, err=None):
         raise _usage("command missing: start, record, gap, status or import-runs")
     command, args = argv[0], argv[1:]
     if command == "status":
-        result = status(worktree)
+        result = status(worktree, expected=True)
     elif command == "import-runs":
         opts = _options(args)
         unknown = set(opts) - {"worktree"}

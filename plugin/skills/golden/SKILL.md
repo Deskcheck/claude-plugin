@@ -94,7 +94,7 @@ state; after a restart, ask again.
    to `%LOCALAPPDATA%\Deskcheck\downloads`, usually the same drive; step 1 does not know yet whether it
    will, so count it: about 115 GB with the 40 GB reserve. `disk.free_gb` under the need with the VHD: say
    the numbers (under the need without the VHD: short whatever step 3 does; else: short only when step 3 has
-   to download the VHD to that drive), and that the build may still pass, about an hour, and the lanes step
+   to download the VHD to that drive), and that the build may still pass (hours), and the lanes step
    then offers no VM; then ask with `AskUserQuestion`. A named group: a folder on another fixed drive
    (recommended; add `storage = '<folder>'` (single quotes) to the group's table `[fleet.groups.<g>]` of the
    machine file with the Edit tool - a Git Bash `printf` turned the backslashes of such a path into other
@@ -137,6 +137,12 @@ state; after a restart, ask again.
    it; `asked` null), `unknown engine` (a misspelled engine, which the golden refuses: fix the name) and
    `gui_user` (the project now asks another `gui_user` than its golden gave it, `standard` or
    `administrator`: the rebuild changes the console account's membership).
+   `changed` `language_pack`: the group's display language (the plan's `-DisplayLanguage`, else the group's
+   `display_language`) needs a Windows language pack (`asked`, its
+   tag, in a `[fleet.language_packs.<tag>]` table of the machine file) that this golden does not hold; the
+   build installs it (step 4's `quiet-and-base`, which installs every table's pack), on a fresh build VM
+   when the kept one was already patched (step 4's `rebuild`). A pack no
+   `display_language` of the group needs (none, or `en-US`) is no difference.
    `changed` `ansi_code_page`: the project's `ansi_code_page` in its default application's table (`asked`;
    that table is `[app]` of `deskcheck.toml`, or `[apps.<default>]` in a project with `[apps]` - the one
    `[apps] default` names, or the only `[apps.<name>]` table -, never an `[app]` table beside `[apps]`) needs
@@ -215,14 +221,26 @@ state; after a restart, ask again.
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/New-DeskcheckGolden.ps1" -Mode Show -ProjectRoot "<project root>" [-Group "<group>"] -SourceVhd "<vhd>"
+   powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/New-DeskcheckGolden.ps1" -Mode Show -ProjectRoot "<project root>" [-Group "<group>" [-DisplayLanguage <tag>]] -SourceVhd "<vhd>"
    ```
 
-   (`-SourceVhd` only from step 3.) `needs` names `source_vhd` and there is no `-SourceVhd` yet (a build VM
-   left half made): go to step 3 for the VHD, then run this again with it. `setup.no_ip_block`: the nine
+   (`-SourceVhd` only from step 3.) `-DisplayLanguage <tag>` (a named group only): the group's lanes are to
+   run in that Windows display language, because the developer named one for the group, or the lanes skill's
+   `setup.display_language_not_in_golden` sent you here with it. The golden then holds its language pack (the
+   plan's `quiet-and-base` installs it when the golden lacks it) and Write records `display_language` in the
+   group's table, which the lanes skill uses. `setup.display_language_default_group`: the default group runs
+   en-US; offer a named group. `setup.display_language_no_pack`: the machine file has no
+   `[fleet.language_packs.<tag>]` table for it (the message names it); the developer adds it, with the cabs
+   on a local volume (the elevated phase does not see mapped network drives), then runs this again.
+   `setup.display_language_differs`: the group's finished lanes were made in another language; show its
+   remedy, as given. `needs` names `source_vhd` and there is no `-SourceVhd` yet (a build VM left half
+   made): go to step 3 for the VHD, then run this again with it. `setup.no_ip_block`: the nine
    address blocks are the other lane groups'; say so and stop, nothing changed. No `steps`: nothing to do;
-   go to step 6. Otherwise show each step's `name` and `does`, say that it takes about an hour (longer when
-   Windows has many updates to install), and show `other_commands` as given: they run in the guest as written.
+   go to step 6. Otherwise show each step's `name` and `does`, say that it takes one to four hours, mostly
+   Windows Update, and that an update round prints nothing while it installs: in a cold-install dry run on
+   2026-12-10 the build VM (2 GB of memory, nested) ran three update rounds in 4 h, one cumulative update
+   alone 2 h 24 min with no log line meanwhile. A silent round is not a hang. Show `other_commands` as
+   given: they run in the guest as written.
    An old evaluation VHD (the 2022-02 one) takes two cumulative update rounds, because Windows Update offers
    the newer cumulative update only after the older one is installed: on a laptop on 2026-11-30
    `install-updates` took 72 minutes and the whole golden 84. The base is the cause, not a fault.
@@ -241,10 +259,13 @@ state; after a restart, ask again.
    take a version that differs from the one it holds. Show each `engine` with its `recorded` and `asked`
    version, and say the rebuild needs the Windows VHD (step 3) and `-Replace`. A `reason` `recorded before
    exact versions` is a golden built before versions were asked: its `recorded` is unknown, so say that
-   the rebuild installs the asked version. An entry with no `engine` is the guest's system locale: its
-   `recorded` and `asked` are cultures (`en-US`, `uk-UA`) and its `reason` names the projects' ANSI code
-   pages; the locale is set only when the build VM is made, so it needs the same rebuild. A no: stop,
-   nothing changed.
+   the rebuild installs the asked version. An entry with no `engine` is the guest's system locale or a
+   language pack; its `reason` says which. For the system locale its `recorded` and `asked` are cultures
+   (`en-US`, `uk-UA`) and its `reason` names the projects' ANSI code pages; the locale is set only when the
+   build VM is made, so it needs the same rebuild. For a language pack `recorded` lists the languages the
+   golden holds and `asked` is the pack's tag: Windows takes a language pack only before its cumulative
+   update, and the kept build VM was patched by an earlier build, so the pack goes in on a fresh build VM, the
+   same rebuild. A no: stop, nothing changed.
 
    `system_locale` is the guest's system locale, the culture of the one ANSI code page the projects ask for
    (`ansi_code_page` in the default application's table of their `deskcheck.toml`), `en-US` when none does.
@@ -252,6 +273,10 @@ state; after a restart, ask again.
    never started. A record that holds no code page (written before the golden recorded one) is read as none,
    `en-US`: the plan says so on stderr in a line starting `warning:`; report it (running this skill from that
    project records its code page; a golden built from another project keeps that record without one).
+
+   A `quiet-and-base` step whose `does` starts with `the language pack` installs the machine file's Windows
+   language packs first (`[fleet.language_packs.<tag>]`; the lanes phase sets the display language): say
+   which. A pack must match the image's Windows build (Windows Server 2022, build 20348).
 
    `time_zone` is the guest's time zone: this host's Windows time zone (`Get-TimeZone`), so the guest's logs
    and screens read the host's clock. It is set when the build VM is made; a kept build VM keeps its own.
@@ -282,14 +307,21 @@ state; after a restart, ask again.
    - `setup.code_page_unknown`: a project asks a code page with no culture the golden knows to set
      (`details.known` lists them). The developer corrects
      `ansi_code_page` in the default application's table.
+   - `setup.language_pack_invalid`: a `[fleet.language_packs.<tag>]` table of the machine file
+     (`details.machine_file`) cannot be read, or a cab it names is not there or not its SHA-256; the
+     message names the table or the file. Every golden build of the machine, for any lane group, reads every
+     such table. The developer fixes the table or puts the right file there (on a local volume: the elevated
+     phase does not see mapped network drives), or removes the table when no lane group needs that language,
+     then runs this again.
    - `setup.runner_missing`: this project's runner (`details.runner`) is not there, so its code page cannot
      be read. Run the `setup` skill's step 4 here (`details.remedy`), then this again.
    - `setup.config_unreadable`: this project's runner could not read its configuration; `details.what`
      quotes what it said. Fix this project's `deskcheck.toml` (or run step 4 here), then this again.
-5. **Build it.** Write the arguments, `{"ProjectRoot": "<project root>", "Group": "<group>", "SourceVhd":
-   "<vhd>", "Replace": true}` (`Group` only for a named group, `SourceVhd` only from step 3, `Replace` only
-   after a yes to step 4's own question), say that the one administrator prompt is for the golden phase (it
-   creates the VM, writes into its disk, installs in the guest and seals the image), or, when the line below
+5. **Build it.** Write the arguments, `{"ProjectRoot": "<project root>", "Group": "<group>",
+   "DisplayLanguage": "<tag>", "SourceVhd": "<vhd>", "Replace": true}` (`Group` only for a named group,
+   `DisplayLanguage` only as in step 4's plan, `SourceVhd` only from step 3, `Replace` only after a yes to
+   step 4's own question), say that the one administrator prompt is for the golden phase (it creates the
+   VM, writes into its disk, installs in the guest and seals the image), or, when the line below
    answers `elevated` true, that this runs elevated already, no administrator prompt:
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->

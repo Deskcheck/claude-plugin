@@ -41,7 +41,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 HOSTRULE = os.path.join(os.path.dirname(ROOT), "hostrule")  # the package deskcheck_hostrule
 
-SHELL_TOOLS = ("Bash", "PowerShell")
+SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")  # Monitor runs its command in the Bash tool's shell
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 # The helper - the Journal's one writer - its command line in the module's folder. One constant:
 # the guard takes the helper's path from it (guard.HELPER: its refusals name the helper, and it refuses a verdict

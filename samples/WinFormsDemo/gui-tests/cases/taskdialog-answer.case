@@ -1,0 +1,17 @@
+# case: taskdialog-answer
+# Ctrl+M shows a Windows task dialog (TaskDialogIndirect: #32770 with no Button children):
+# the text "Save changes to the order?", Yes/No/Cancel, Yes the default. The UIA adapter reads it
+# from inside its DirectUIHWND - the same roles, default and text a message box has - and answer
+# presses each role's button at its UIA rect; lblStatus shows the answer.
+window MainWindow
+key MainWindow Ctrl+M
+assert message current == confirm-order
+assert message current.default == yes
+answer confirm-order yes
+assert control MainWindow.lblStatus.text == "confirm yes"
+key MainWindow Ctrl+M
+answer confirm-order no
+assert control MainWindow.lblStatus.text == "confirm no"
+key MainWindow Ctrl+M
+answer confirm-order cancel
+assert control MainWindow.lblStatus.text == "confirm cancel"

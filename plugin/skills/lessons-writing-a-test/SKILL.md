@@ -25,6 +25,8 @@ first two below (when an assertion is judged, and how a case ends): open those t
 - [Wait for a control the application enables late](wait-for-a-control-the-application-enables-late.md) - a
   shown window may still load; write `wait <Form>.<control> enabled` before acting on a control it keeps
   disabled meanwhile.
+- [Assert a list only after it has loaded](assert-a-list-only-after-it-has-loaded.md) - a count assertion
+  passes on any count a still-loading list passes through, a wrong one too; let it load before the filter.
 - [Read a date edit's calendar open or closed by its `header@` entry](read-a-calendar-open-by-its-header.md) -
   `header@<edit>.present` is true only while the calendar is open; pair each `false` with a `true`.
 - [`run case` alone skips the suite's fixture](run-case-skips-the-suite-fixture.md) - run a case that needs

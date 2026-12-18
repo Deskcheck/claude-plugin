@@ -1,0 +1,22 @@
+# suite: demo
+# catalogue: MainWindow
+# catalogue: EditDialog
+# catalogue: ToolsWindow
+# catalogue: ToolsWindow.popup
+# catalogue: ItemsWindow
+#
+# The WinFormsDemo sample's whole suite: thirteen cases (taskdialog-answer: the task dialog through the UIA
+# adapter); nested-panels ends with ToolsWindow open, so it stays last.
+gui-tests/cases/type-and-save.case
+gui-tests/cases/empty-name-save.case
+gui-tests/cases/check-and-radio.case
+gui-tests/cases/combo-pick.case
+gui-tests/cases/answer-the-box.case
+gui-tests/cases/taskdialog-answer.case
+gui-tests/cases/edit-dialog-roundtrip.case
+gui-tests/cases/toolbar-by-caption.case
+gui-tests/cases/menu-greets.case
+gui-tests/cases/menu-closes-tools.case
+gui-tests/cases/popup-clears-tools-label.case
+gui-tests/cases/listview-item-by-caption.case
+gui-tests/cases/nested-panels.case

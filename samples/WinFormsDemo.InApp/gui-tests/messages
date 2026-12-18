@@ -1,0 +1,10 @@
+# messages
+#
+# The one message box the demo raises (btnAsk). It is a Win32 #32770 box drawn by Windows, so its text
+# cannot be read from the Runner's side and the size is the tiebreaker.
+#
+# Size measured at 96 dpi: frontMessage answered class #32770, text "Save changes?",
+# buttons yes,no, size 216x140 (= Win32 GetWindowRect). The box asks "Save changes?" with Yes/No.
+# At 125 % and 150 % Windows lays the box out anew (284x194 and 324x234, not 1.25x or 1.5x): one size per scaling,
+# joined with | (as display scaling reads them).
+save-changes #32770 yes,no 216x140|284x194|324x234

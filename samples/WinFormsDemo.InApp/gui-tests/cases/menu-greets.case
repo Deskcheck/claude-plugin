@@ -1,0 +1,10 @@
+# case: menu-greets
+# The in-app adapter names the Tools menu's items by their Name: the case opens mnuTools and clicks mnuToolsGreet,
+# then closes ToolsWindow with its toolbar, and MainWindow shows what was clicked.
+include open-tools
+window ToolsWindow
+click ToolsWindow mnuTools
+click ToolsWindow mnuToolsGreet
+click ToolsWindow tsbClose
+window MainWindow
+assert control MainWindow.lblStatus.text == "greet"

@@ -1,0 +1,10 @@
+# case: check-and-radio
+# fresh-preparation: true
+# A check box and a radio button each write their own lblStatus string; lblEvents counts the two changes.
+# lblEvents counts every user event since the application started, so the case asks for a fresh start
+# (measured: after type-and-save in the same run it read 6, not 2).
+window MainWindow
+click MainWindow chkActive
+click MainWindow rbLarge
+assert control MainWindow.lblStatus.text == "large"
+assert control MainWindow.lblEvents.text == "2"

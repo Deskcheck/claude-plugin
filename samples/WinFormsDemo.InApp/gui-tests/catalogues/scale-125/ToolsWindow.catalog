@@ -1,0 +1,16 @@
+# catalogue: ToolsWindow
+# window: 358x301
+# scale: 125
+# path: open-tools
+/pnlBox  19,102,300,150  group
+pnlBox/pnlBox  40,123,100,40  group
+lblTools  19,262,300,23  text
+tsTools  9,68,340,31  group
+tsbGreet  9,69,49,28  button
+tsbClose  58,69,49,28  button
+msTools  9,38,340,30  group
+mnuTools  menu
+mnuToolsGreet  menu
+mnuToolsMore  menu
+mnuToolsMoreClose  menu
+cmiToolsClear  menu

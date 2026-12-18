@@ -14,14 +14,18 @@
      the facts file's fleet_groups ({root: g}) stands in for the runners' pins), "cores_per_vm": null|n (the group's table),
      "scaling": null|100|125|150 (the group's table: its lanes' display scaling),
      "regional_format": null|"<culture>" (the group's table: its lanes' regional format, canonical name),
+     "display_language": null|"<tag>" (the group's table: its lanes' Windows display language, canonical tag),
+     "rdp_probe": null|true|false (the group's table: its lanes have the desktop-over-RDP probe),
      "hyperv": "enabled"|"disabled"|"restart_pending"|"unavailable", "hyperv_admin": bool,
-     "build_vm": null|{"name", "state"}, "golden": null|{"path", "projects": [{"root", "prerequisites_hash"}]},
+     "build_vm": null|{"name", "state"}, "golden": null|{"path", "projects": [{"root", "prerequisites_hash"}],
+     "languages": [the Windows languages its record lists; none: a golden sealed before it listed them, en-US alone]},
      "this_project_in_golden": bool, "lanes": [{"name", "state", "golden_idle", "golden_idle_fault"}], "fleet": "none"|"setup"|"foreign",
      "machine_file": bool, "record": "absent"|"healthy"|"not_healthy"|"unreadable",
      "disk": {"path", "free_gb": null|n, "reserve_gb": n},
      "next": "hyperv"|"golden"|"lanes"|"first_vm_run"|"done",
      "details": {} | {"reason"} | {"differences": [{"engine"|"other", "recorded", "asked"} |
-       {"engine"|"other", "changed", "recorded", "asked"} | {"changed": "ansi_code_page", "recorded", "asked"}]} |
+       {"engine"|"other", "changed", "recorded", "asked"} | {"changed": "ansi_code_page", "recorded", "asked"} |
+       {"changed": "language_pack", "recorded": null, "asked"}]} |
        {"notice"}}
   hyperv_admin: this account's token holds Hyper-V Administrators (S-1-5-32-578); a membership added since the
   last sign-in does not count yet. golden is the golden VHD when it exists, with the projects of golden-projects.json
@@ -48,13 +52,17 @@
   another project's, is {changed: "ansi_code_page", recorded: <the held page>, asked} and the project is not in the
   golden (the golden phase then rebuilds or refuses with setup.code_page_clash); a
   runner that cannot be read compares nothing (the golden phase refuses on it). The facts file's ansi_code_pages
-  ({root: n}) and runners_missing ([roots]) stand in for the runners.
+  ({root: n}) and runners_missing ([roots]) stand in for the runners. The Windows language pack the group's display
+  language needs (-DisplayLanguage, the golden phase's; else the group's display_language; none for en-US), named in
+  the machine file ([fleet.language_packs.<tag>]), that golden-projects.json's languages does not list (a golden
+  sealed before it listed them lists none) is {changed: "language_pack", recorded: null, asked: <tag>}, and the
+  project is not in the golden; also for a project the golden does not hold yet.
   fleet: foreign when golden-projects.json does not exist and the build VM, a lane, a [fleet] table in
   deskcheck.local.toml or a record does (a fleet built by hand, of any prefix, which this flow never changes);
   setup when this flow's files or VMs exist; none otherwise. record: the machine's one fleet readiness record as this
   group sees it: healthy only when its "groups" list names the group (no list: the default group alone), else absent. golden_idle: the lane has its golden-idle checkpoint
   (under any name a run accepts: golden-idle, -new or -old); without it the lane is unfinished (its clone stopped before
-  the checkpoint) and the lanes phase finishes it. When Hyper-V faults on the question the answer is unknown and reads
+  the checkpoint) and the lanes phase removes it and clones it from scratch. When Hyper-V faults on the question the answer is unknown and reads
   true (no clone runs over a finished lane); golden_idle_fault then holds the fault text (else null).
   Invoke-DeskcheckNewLanes.ps1 reads it (such a lane is left out of the project's step). machine_file: deskcheck.local.toml has a [fleet] table. details.reason
   names why Hyper-V is unavailable: edition, cpu or nested. disk: the drive of the group's VMs (path, the root of
@@ -92,7 +100,10 @@ param(
     # The lane group to report on; '' is the default group (DESKCHECK-GUI-*).
     [string]$Group = '',
     # With -Group: the group is about to be made (Write of the golden phase); skip only the setup.no_group refusal.
-    [switch]$NewGroup
+    [switch]$NewGroup,
+    # The display language the golden phase is asked for (its -DisplayLanguage, a canonical tag), over the group's
+    # recorded display_language: the language pack the golden must hold.
+    [string]$DisplayLanguage = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -270,10 +281,12 @@ $groupTable = Get-FleetGroupTable $machineText $Group
 $cores = Get-TableCoresPerVm $groupTable
 $scaling = Get-TableScaling $groupTable
 $regionalFormat = Get-TableRegionalFormat $groupTable
+$tableLanguage = Get-TableDisplayLanguage $groupTable
+$rdpProbe = Get-TableRdpProbe $groupTable
 $build =@($vms | Where-Object { $_.name -eq $Paths.build_vm })
 $buildVm = if ($build.Count) { [ordered]@{ name = $build[0].name; state = [string]$build[0].state } } else { $null }
 $lanes = @($vms | Where-Object { Test-LaneName $_.name $Group } | Sort-Object name |
-        ForEach-Object { [ordered]@{ name = $_.name; state = [string]$_.state; golden_idle = (Get-Property $_ 'golden_idle') -ne $false
+        ForEach-Object { [ordered]@{ name = $_.name; state = [string]$_.state; golden_idle = Test-StateLaneFinished $_
                 golden_idle_fault = Get-Property $_ 'golden_idle_fault' } })
 
 $projectsJson = Get-Property $facts 'golden_projects_json'
@@ -285,7 +298,9 @@ if ($projectsJson) {
     $projects = @($recorded | ForEach-Object { [ordered]@{ root = [string]$_.root; prerequisites_hash = [string]$_.prerequisites_hash } })
 }
 $golden = $null
-if (Get-Property $facts 'golden_exists') { $golden = [ordered]@{ path = $Paths.golden; projects = $projects } }
+$goldenLanguages = @()
+if ($projectsJson) { $goldenLanguages = @(Get-Property $parsed 'languages' | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+if (Get-Property $facts 'golden_exists') { $golden = [ordered]@{ path = $Paths.golden; projects = $projects; languages = $goldenLanguages } }
 $hash = Get-PrerequisitesHash $ProjectRoot
 $inGolden = $false
 $differences = @()
@@ -428,6 +443,27 @@ if ($golden) {
             }
         }
     }
+    # The Windows language packs the machine file names ([fleet.language_packs.<tag>]) go into every golden
+    # of this machine, but only the one this group's display language needs (-DisplayLanguage, the golden phase's,
+    # else the group's display_language; none for none or en-US) is asked of its golden. That pack, when its record does not list it (languages: the guest's languages when it
+    # was sealed; a golden sealed before the record held them lists none), needs the golden again, named
+    # {"changed": "language_pack", "recorded": null, "asked": "<tag>"}. A table the golden phase refuses is no
+    # difference here: that phase names it. Also for a project the golden does not hold yet: the golden phase then
+    # knows the kept build VM must take the pack (a fresh one when step 6 patched it already).
+    $askedLanguage = if ($DisplayLanguage) { $DisplayLanguage } else { [string]$tableLanguage }
+    $neededLanguage = if ($askedLanguage -and $askedLanguage -ine 'en-US') { $askedLanguage } else { '' }
+    if ($neededLanguage) {
+        $packs = @()
+        try { $packs = @(Get-FleetLanguagePacks $machineText) } catch { $packs = @() }
+        $heldLanguages = $goldenLanguages
+        foreach ($pack in @($packs | Where-Object { [string]$_.language -ieq $neededLanguage })) {
+            $tag = [string]$pack.language
+            if (-not @($heldLanguages | Where-Object { $_ -ieq $tag }).Count) {
+                $differences += [ordered]@{ changed = 'language_pack'; recorded = $null; asked = $tag }
+                $inGolden = $false
+            }
+        }
+    }
     if ($inGolden -and $mine.Count) {
         $file = Read-AppPrerequisites $ProjectRoot
         $servers = @($file.databases | Where-Object { $PrereqServerEngines -contains [string](Get-PrereqProp $_ 'engine') -and -not (Test-PrereqEmbedded $_) })
@@ -494,7 +530,7 @@ elseif ($buildVm -or $lanes.Count -or $projectsJson -or $golden) { $fleet = 'set
 $next = if ($fleet -eq 'foreign') { 'done' }
 elseif ($hyperv -ne 'enabled' -or -not $hypervAdmin) { 'hyperv' }
 elseif (-not $inGolden) { 'golden' }
-elseif (-not $lanes.Count -or @($lanes | Where-Object { -not $_.golden_idle }).Count) { 'lanes' }
+elseif (-not $lanes.Count -or @(Get-StateUnfinishedLanes ([ordered]@{ lanes = $lanes })).Count) { 'lanes' }
 elseif ($record -ne 'healthy') { 'first_vm_run' }
 else { 'done' }
 
@@ -525,6 +561,8 @@ $out = [ordered]@{
     cores_per_vm           = $cores
     scaling                = $scaling
     regional_format        = $regionalFormat
+    display_language       = $tableLanguage
+    rdp_probe              = $rdpProbe
     hyperv                 = $hyperv
     hyperv_admin           = $hypervAdmin
     build_vm               = $buildVm

@@ -136,10 +136,12 @@ Each row reads `kind | name | why`; the `kind` is `cabinet`.
 | cabinet | `declaration.limits_text` | The usage-limits text as the person saw it at sign-up, as the record of what was accepted. |
 | cabinet | `declaration.created_at` | The time the declaration was made and the texts accepted. |
 | cabinet | `declaration.address` | The network address the sign-up form was posted from, as the record of where the declaration was made and to help in a case of misuse. |
+| cabinet | `declaration.utm_source` | The `utm_source` tag of the link the sign-up page was opened with (for example a link in an article), when it had one; letters, digits, `-` and `_` only, at most 40 characters. It records where people hear of Deskcheck: the website has no analytics. |
+| cabinet | `declaration.utm_campaign` | The `utm_campaign` tag of the same link, when it had one; the same characters and length. |
 | cabinet | `email_link.token_hash` | The SHA-256 hash of a one-time link sent by email; the link itself is never kept, so the registry cannot be used to sign in. |
 | cabinet | `email_link.email` | The mailbox the link was sent to; it lets a sign-in link and the limits on links per mailbox be checked. |
 | cabinet | `email_link.purpose` | Whether the link signs a new person up or signs an account in. |
-| cabinet | `email_link.details` | For a sign-up link only: the sign-up form (name, email, residence, citizenship and the network address it was posted from) and the versions of the licence, the privacy notice and the usage limits the form showed, with the addresses it linked the licence and the privacy notice at, until the daily step removes the link (2 days after it was made, used or not). |
+| cabinet | `email_link.details` | For a sign-up link only: the sign-up form (name, email, residence, citizenship, the network address it was posted from and the `utm_source` and `utm_campaign` tags of the link the form was opened with, if any) and the versions of the licence, the privacy notice and the usage limits the form showed, with the addresses it linked the licence and the privacy notice at, until the daily step removes the link (2 days after it was made, used or not). |
 | cabinet | `email_link.created_at` | The time the link was made; a link is valid for 30 minutes and the daily step removes it after 2 days. |
 | cabinet | `email_link.used_at` | The time the link was used; a link works once. |
 | cabinet | `session.token_hash` | The SHA-256 hash of the session token in the person's cookie; the token itself is never kept. |

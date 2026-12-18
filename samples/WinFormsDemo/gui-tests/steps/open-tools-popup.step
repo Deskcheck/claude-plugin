@@ -1,0 +1,6 @@
+# step: open-tools-popup
+#
+# Right-clicks lblTools on ToolsWindow (open-tools first), which opens its popup menu: the second declared path
+# of ToolsWindow's popup mode.
+window ToolsWindow
+rclick ToolsWindow lblTools

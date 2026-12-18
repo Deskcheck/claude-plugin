@@ -1,0 +1,21 @@
+[deskcheck]
+format = 1
+tests  = "gui-tests"
+cases  = ["gui-tests/cases", "gui-tests/negative-cases"]
+
+[app]
+# The WinFormsDemo source built with DESKCHECK (WinFormsDemo.InApp.csproj): Program.Main starts the in-app WinForms
+# adapter. Owned mode: the Runner hands it DESKCHECK_ENDPOINT / DESKCHECK_NONCE.
+exe         = "bin/Release/net9.0-windows/WinFormsDemo.exe"
+process     = "WinFormsDemo"
+adapter     = "winforms"
+main_window = "MainWindow"
+startup_timeout_s = 30
+
+# No [windows]: the in-app adapter names each form by its Name.
+# No [session]: the demo has no login.
+
+[conformance]
+# The same checks as samples/WinFormsDemo: a second launch in French with other data; the shared hit points.
+second_args = ["--lang", "fr", "--data", "alt"]
+hit_points  = "gui-tests/conformance/hit-points.json"

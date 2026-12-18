@@ -1,0 +1,6 @@
+# step: open-late-close
+#
+# Ctrl+K opens the WinForms-only LateCloseWindow (modal; it closes itself 3 s after its button): the declared
+# path of its catalogue.
+window MainWindow
+key MainWindow Ctrl+K

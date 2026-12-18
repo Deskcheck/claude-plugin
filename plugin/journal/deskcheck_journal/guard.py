@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Claude Code PreToolUse hook (Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell): a Journal is
+"""Claude Code PreToolUse hook (Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Monitor): a Journal is
 append-only.
 
 The Journal folder is the project's `[journal] dir` and the shadow folder its `shadow_dir` (read
@@ -53,11 +53,14 @@ deny:  a file tool on <Journal folder>/*.jsonl; a shell segment (shell) that
          Journal on a detached HEAD, and for `git rm` / `mv`); a glob
          exclusion only when it matches the Journal's path (`:!**/journal` does not); `git rm` / `mv` of `*` or `.`
          always (not a `git mv` destination `.`, nor `git rm -r --cached .`),
-       - rolls back the whole tree while a Journal has uncommitted lines: `git
+       - rolls back the whole tree while a Journal has changes git has not committed: `git
          stash` without a path, `reset --hard`, `restore` / `checkout` of `.` or `:/`,
          `checkout -f`, `switch --discard-changes`, `clean -f` (an untracked Journal). `clean -x`
          / `-X` and `stash --all` / `-a` also take a git-ignored Journal, so they ask about
-         one too. Only these ask git for the Journal's status, so no other command pays for it.
+         one too. Only these ask git for the Journal's status, so no other command pays for it;
+         in a repository other than this checkout's own the answer is read from git's files
+         (gitfiles: git is not run there), and a repository those files cannot answer for makes
+         the guard ask (`ask`, not `deny`) unless another rule refuses the command.
        Every path is made absolute from the payload's `cwd`, following a `cd` / `Set-Location`
        / `pushd` earlier in the command (and `cd -`, `popd`, `Pop-Location`; one inside a
        subshell or a wrapper's line ends with it, and a sibling one starts from its parent's
@@ -142,8 +145,9 @@ HELPER_SHOWN = helper_shown()
 REASON_TEXT = ("[guard.journal_write_refused] The Journal is append-only and keeps every Event as "
                "recorded. Record a new Event instead: "
                "python {helper} record <type> --agent <agent> --summary ... "
-               "A whole-tree rollback (stash, reset --hard, checkout .) is refused while the Journal "
-               "has uncommitted lines - it has them after every commit: keep the Journal out with "
+               "A whole-tree rollback (stash, reset --hard, checkout ., clean) is refused while the Journal "
+               "has changes git has not committed - it has them after every commit - and clean -x or "
+               "stash --all also while it is git-ignored: keep the Journal out with "
                "':!{dir}', e.g. git stash push -u -m <tag> -- . ':!{dir}' "
                "or git restore -- . ':!{dir}'.")
 # A GUI verdict arrives through the gate's run record (the helper's import-runs), a build or test run
@@ -152,11 +156,17 @@ OWNER_REASON = ("[guard.verdict_owner_refused] A GUI verdict arrives through the
                 "test run through the facts hook; neither is recorded by hand. Run the gate or the build; for the "
                 "Developer's own IDE build: python {helper} record build --agent <agent> --outside-agent true "
                 "...").format(helper=HELPER_SHOWN)
+# A whole-tree rollback in another repository whose Journal state its git files cannot give (gitfiles.Unreadable):
+# the guard runs no git there, so it asks the developer instead of deciding.
+UNKNOWN_REASON_TEXT = ("[guard.journal_state_unknown] The command rolls back files in the repository {repo}, and "
+                       "whether a Journal there has changes git has not committed could not be read from its files "
+                       "({why}); the guard runs no git in another repository before the permission decision. Check "
+                       "`git -C {repo} status -- {dir}` before you allow it.")
 COMMIT_REASON_TEXT = ("[guard.commit_skips_journal] A commit that names paths commits those only, and "
                       "the Journal goes into every commit: add {dir}/<branch>.jsonl "
                       "(e.g. {dir}/{sample}) to its paths.")
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-SHELL_TOOLS = ("Bash", "PowerShell")
+SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")  # Monitor runs its command in the Bash tool's shell
 # The Journal's place, set by configure() from the [journal] config. Two sets:
 # - this checkout's own folder (the primary one): JOURNAL_DIR (repo-relative, as configured), FOLDERS it and the folders
 #   above it as written and OWN_ANCESTORS in lower case - what a git exclusion or a commit's paths must name to keep the
@@ -1060,19 +1070,73 @@ def _whole_tree(sub, args, targets, checkout):
     return False
 
 
-def git_journal_dirty(root, where, untracked=False, ignored=False):
+def _gitdir_is_remote(checkout):
+    """True when the checkout's `.git` file (a worktree's, a submodule's) points at a remote git dir: it is not
+    followed, as reading it would contact another machine."""
+    git = os.path.join(checkout, ".git")
+    if not os.path.isfile(git):
+        return False
+    with open(git, encoding="utf-8", errors="replace") as fh:
+        line = fh.read().strip()
+    return line.startswith("gitdir:") and shell.remote(line[len("gitdir:"):].strip())
+
+
+def _same_repository(root, folder):
+    """True when `folder` lies in `root`'s repository: its nearest checkout is `root`'s, or shares its git common
+    dir (another worktree of it). Read from the files, no git process; False when either cannot be read, or a git
+    dir is remote."""
+    if not root or shell.remote(root):
+        return False
+    try:
+        mine, theirs = _repo_root(os.path.abspath(root)), _repo_root(os.path.abspath(folder))
+        if not mine or not theirs:
+            return False
+        if os.path.normcase(mine) == os.path.normcase(theirs):
+            return True
+        if _gitdir_is_remote(mine) or _gitdir_is_remote(theirs):
+            return False
+        from .helper import git_common_dir  # only for another checkout
+        a, b = git_common_dir(mine), git_common_dir(theirs)
+        if a is None or b is None or shell.remote(str(a)) or shell.remote(str(b)):
+            return False
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    except (OSError, ValueError):
+        return False
+
+
+def git_journal_dirty(root, where, untracked=False, ignored=False, unreadable=None):
     """True when a Journal in `where`'s repo has changes git has not committed (`untracked`: is
     not tracked yet - what `git clean` can delete; `ignored`: a git-ignored Journal counts as well,
     for `git clean -x` and `git stash --all`); True when git cannot say (the guard errs towards
-    refusing)."""
+    refusing). The hook runs before the permission decision, so git runs only in a repository of this checkout's own
+    (`root`'s, or another worktree of it), and never runs a command its config names (core.fsmonitor): a folder the
+    pending command names may be another repository, whose config would run as the developer even when the command
+    is then denied. Another repository is answered from git's files (gitfiles), the same question without a
+    process; when they cannot answer it, the repository and why are added to `unreadable` and the answer is False
+    (the caller asks), or, with no `unreadable` list, True. A folder in no checkout is True; a remote folder is not
+    touched at all (True)."""
     where = _drive(where)  # git -C /d/... fails outside Git Bash
     folder = where if re.match(r"^(?:[A-Za-z]:|/)", where) else os.path.join(root or ".", where)
+    if shell.remote(folder):
+        return True
+    if not any(_same_repository(own, folder) for own in (root, os.environ.get("CLAUDE_PROJECT_DIR"))):
+        theirs = _repo_root(os.path.abspath(folder))
+        if not theirs:
+            return True
+        from . import gitfiles  # only for another repository
+        try:
+            return gitfiles.journal_dirty(theirs, DIRS, untracked=untracked, ignored=ignored)
+        except gitfiles.Unreadable as exc:
+            if unreadable is None:
+                return True
+            unreadable.append((theirs, str(exc)))
+            return False
     # An ignored folder is listed as one `!!` line, and only when the *.jsonl pathspec meets a file in it
     # --untracked-files=normal: a `status.showUntrackedFiles = no` of the user's would hide an untracked or ignored one
     extra = ["--untracked-files=normal"] + (["--ignored"] if ignored else [])
     try:
-        proc = subprocess.run(["git", "-C", folder, "status", "--porcelain"] + extra + ["--"]
-                              + [":/" + d + "/*.jsonl" for d in DIRS], capture_output=True, timeout=5)
+        proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", folder, "status", "--porcelain"] + extra
+                              + ["--"] + [":/" + d + "/*.jsonl" for d in DIRS], capture_output=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
         return True
     if proc.returncode != 0:
@@ -1090,8 +1154,8 @@ def disk_checkout(root):
 
     def is_checkout(folder):
         key = folder.rstrip("/").lower() if folder.rstrip("/") else folder
-        if key not in known:
-            known[key] = bool(ABSOLUTE.match(folder)) and \
+        if key not in known:  # a remote folder is not probed: it names no checkout
+            known[key] = bool(ABSOLUTE.match(folder)) and not shell.remote(folder) and \
                 os.path.exists(os.path.join(folder, ".git"))
         return known[key]
     return is_checkout
@@ -1189,16 +1253,11 @@ def refuses_command(command, cwd="", dialect="bash", root="", journal_dirty=None
     project = _drive(project_dir or root)
     home = _drive(os.path.expanduser("~"))
     cwd = _drive(shell.resolve(root, _drive(cwd or ""))) if root else _drive(cwd or "")
-    previous, stack, saved, variables = cwd, [], [], {}
+    walker, variables = shell.Walker(cwd, _drive), {}
     fed, placeholders, in_block = [], set(), False
     segments = shell.split(command or "", dialect=dialect, cwd=cwd)
     for k, segment in enumerate(segments):
-        # A subshell's `cd` ends at its `)`; one that opens here starts at its parent's cwd, not where a sibling
-        # left it
-        while len(saved) > max(segment.depth - segment.opens, 0):
-            cwd = saved.pop()
-        while len(saved) < segment.depth:
-            saved.append(cwd)
+        cwd = walker.enter(segment)  # a subshell's `cd` ends at its `)`
         segment = _expanded(segment, cwd, project, home)
         if _refuses_segment(segment, cwd, checkout, ask, root, listed, branch):
             return True
@@ -1235,17 +1294,7 @@ def refuses_command(command, cwd="", dialect="bash", root="", journal_dirty=None
             in_block = in_block or opens
         else:
             fed, placeholders, in_block = [], set(), False
-        program, argv = segment.program, segment.argv
-        if program in ("cd", "chdir", "set-location", "sl") and argv[1:] == ["-"]:
-            cwd, previous = previous, cwd  # `cd -`
-        elif program in ("popd", "pop-location"):
-            cwd, previous = (stack.pop() if stack else cwd), cwd
-        else:
-            moved = _drive(shell.next_cwd(cwd, segment))  # `/d/` as `D:/`
-            if program in ("pushd", "push-location"):
-                stack.append(cwd)
-            if moved != cwd:
-                cwd, previous = moved, cwd
+        cwd = walker.leave(segment)  # `cd`, `cd -`, `pushd` / `popd`; `/d/` as `D:/`
     return False
 
 
@@ -1279,10 +1328,11 @@ def decide(payload):
         # in (a worktree nested under the project dir is its own).
         root = (_repo_root(payload.get("cwd")) or os.environ.get("CLAUDE_PROJECT_DIR") or "")
         root = _drive(root)
+        unknown = []  # (repository, why): another repository whose files cannot say
         refuse = refuses_command(data.get("command") or "", cwd=payload.get("cwd") or "",
                                  dialect=shell.dialect_of(tool), root=root,
                                  journal_dirty=lambda where, untracked=False, ignored=False:
-                                 git_journal_dirty(root, where, untracked, ignored),
+                                 git_journal_dirty(root, where, untracked, ignored, unknown),
                                  project_dir=os.environ.get("CLAUDE_PROJECT_DIR"))
         if not refuse and borrows_owner(data.get("command") or "",
                                         shell.dialect_of(tool), cwd=payload.get("cwd") or ""):
@@ -1290,8 +1340,11 @@ def decide(payload):
         if not refuse and commit_skips_journal(
                 data.get("command") or "", cwd=payload.get("cwd") or "",
                 dialect=shell.dialect_of(tool),
-                journal_dirty=lambda where: git_journal_dirty(root, where)):
+                journal_dirty=lambda where: git_journal_dirty(root, where, unreadable=unknown)):
             return _deny(COMMIT_REASON)
+        if not refuse and unknown:
+            return _ask(UNKNOWN_REASON_TEXT.format(repo=unknown[0][0].replace("\\", "/"), why=unknown[0][1],
+                                                   dir=DIRS[0]))
     else:
         refuse = False
     if not refuse:
@@ -1314,6 +1367,11 @@ def reason_for(text):
 
 def _deny(reason):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def _ask(reason):
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
                                    "permissionDecisionReason": reason}}
 
 

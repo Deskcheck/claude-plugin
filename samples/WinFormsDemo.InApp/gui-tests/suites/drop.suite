@@ -1,0 +1,7 @@
+# suite: drop
+# catalogue: DropWindow
+#
+# `drop` onto an OLE drop target (DropWindow, Ctrl+D): a target that takes the file as a move, and a DragDrop handler
+# that asks a modal box. Each case opens DropWindow from MainWindow, so each starts the application afresh.
+gui-tests/cases/drop-move.case
+gui-tests/cases/drop-box.case

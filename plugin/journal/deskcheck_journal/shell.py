@@ -60,8 +60,15 @@ PS_NO_COMMAND = ("-file", "-encodedcommand")
 
 
 def dialect_of(tool):
-    """The dialect a Claude Code tool's command is written in."""
+    """The dialect a Claude Code tool's command is written in (the Monitor tool's runs in the Bash tool's shell)."""
     return "powershell" if tool == "PowerShell" else "bash"
+
+
+def remote(path):
+    """True for a path that starts with two separators: a UNC path (`\\\\host\\share`), a device path (`\\\\?\\`,
+    `\\\\.\\`). The hooks run before the permission decision and never touch one: opening it contacts another
+    machine, which may be sent the developer's credentials."""
+    return bool(re.match(r"^[\\/]{2}", path or ""))
 
 
 class Segment:
@@ -585,6 +592,8 @@ def _lone_executable(line, cwd=""):
     # cmd's path: a backslash separates folders on every platform the guard runs on.
     path = text.replace("\\", "/")
     path = path if re.match(r"^(?:[A-Za-z]:|/)", path) or not cwd else os.path.join(cwd, path)
+    if remote(path):  # not probed: taken as no executable, so cmd drops the quotes
+        return False
     return os.path.isfile(path)
 
 
@@ -662,6 +671,38 @@ def resolve(cwd, word):
     if not cwd or re.match(r"^(?:[A-Za-z]:|/|~)", path):
         return path
     return posixpath.normpath(posixpath.join(cwd, path))
+
+
+class Walker:
+    """The directory each segment of a split command runs in. `enter(segment)` before a segment gives its
+    directory: a subshell's (or a wrapper shell's) `cd` ends at its `)`, and one that opens starts at its parent's
+    directory, not where a sibling left it. `leave(segment)` after it follows `cd` / `Set-Location` / `pushd`,
+    `cd -`, `popd` / `Pop-Location`. `norm` shapes each directory a move gives (the guard's `/d/` as `D:/`)."""
+
+    def __init__(self, cwd, norm=lambda path: path):
+        self.cwd = self.previous = cwd
+        self.norm, self.stack, self.saved = norm, [], []
+
+    def enter(self, segment):
+        while len(self.saved) > max(segment.depth - segment.opens, 0):
+            self.cwd = self.saved.pop()
+        while len(self.saved) < segment.depth:
+            self.saved.append(self.cwd)
+        return self.cwd
+
+    def leave(self, segment):
+        program, argv = segment.program, segment.argv
+        if program in ("cd", "chdir", "set-location", "sl") and argv[1:] == ["-"]:
+            self.cwd, self.previous = self.previous, self.cwd  # `cd -`
+        elif program in ("popd", "pop-location"):
+            self.cwd, self.previous = (self.stack.pop() if self.stack else self.cwd), self.cwd
+        else:
+            moved = self.norm(next_cwd(self.cwd, segment))
+            if program in ("pushd", "push-location"):
+                self.stack.append(self.cwd)
+            if moved != self.cwd:
+                self.cwd, self.previous = moved, self.cwd
+        return self.cwd
 
 
 def next_cwd(cwd, segment):

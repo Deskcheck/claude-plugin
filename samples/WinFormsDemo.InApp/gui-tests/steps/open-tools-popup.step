@@ -1,0 +1,5 @@
+# step: open-tools-popup
+#
+# Right-clicks lblTools on ToolsWindow (open-tools first), which opens its popup menu cmsTools.
+window ToolsWindow
+rclick ToolsWindow lblTools

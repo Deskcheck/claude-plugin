@@ -1,0 +1,6 @@
+# case: answer-the-box
+# btnAsk raises the Yes/No box "Save changes?"; answering yes makes lblStatus read "yes".
+window MainWindow
+click MainWindow btnAsk
+answer save-changes yes
+assert control MainWindow.lblStatus.text == "yes"

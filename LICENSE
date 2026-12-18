@@ -4,6 +4,9 @@ Commercial preview: version 1.0 of 2026-12-10, for the Deskcheck commercial prev
 
 Copyright 2026 Ihor Bielykh. All rights reserved.
 
+The sample applications and their tests in the samples/ folder are not part of the Software: they are
+licensed under the MIT License, whose text is in samples/LICENSE.
+
 1. Definitions
 
 "Licensor" means Ihor Bielykh, the copyright holder of Deskcheck.

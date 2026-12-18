@@ -1,11 +1,11 @@
 """The host rule's session-start check where Python 3.11 runs, started by
 session-start.sh as `python -S session_start.py` with the SessionStart payload on stdin.
 
-It warns once per session when the Deskcheck plugin is enabled at user scope and at project scope (or under two
-names), so every hook runs twice, and when the fleet readiness record's folder is not owned by Administrators, so its
-owner can delete the record (a %ProgramData%\\Deskcheck made unelevated, by the fleet's leases); and it deletes the
-host rule's session folders older than 7 days (a declined `ask` leaves its marker behind). Prints nothing else and
-always exits 0: a session never fails to start because of it."""
+It warns once per session when the Deskcheck plugin is enabled under two names, so every hook runs twice (one name
+enabled at user scope and at project scope is one copy), and when the fleet readiness record's folder is not owned
+by Administrators, so its owner can delete the record (a %ProgramData%\\Deskcheck made unelevated, by the fleet's
+leases); and it deletes the host rule's session folders older than 7 days (a declined `ask` leaves its marker
+behind). Prints nothing else and always exits 0: a session never fails to start because of it."""
 import json
 import os
 import shutil
@@ -39,16 +39,15 @@ def _enabled(path):
 
 
 def copies(data):
-    """True when two copies are enabled: one key enabled both at user scope and at project scope, or two keys that
-    are enabled after the scopes are merged (project-local over project over user)."""
+    """True when two copies are enabled: two keys that are enabled after the scopes are merged (project-local over
+    project over user). One key enabled in several scopes is one copy: Claude Code merges the scopes, so its hooks
+    run once (measured with Claude Code 2.1.346)."""
     config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     project = os.path.join(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd(), ".claude")
     user = _enabled(os.path.join(config, "settings.json"))
     shared, local = (_enabled(os.path.join(project, n)) for n in ("settings.json", "settings.local.json"))
     merged = {**user, **shared, **local}
-    on = [k for k, v in merged.items() if v]
-    in_project = {**shared, **local}
-    return len(on) > 1 or any(user.get(k) and in_project.get(k) for k in on)
+    return sum(1 for v in merged.values() if v) > 1
 
 
 def owner_sid(path):

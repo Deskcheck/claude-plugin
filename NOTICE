@@ -6,6 +6,8 @@ Deskcheck distributed before that license replaced the Apache License 2.0 in Des
 the Apache License 2.0 (LICENSE section 10.1).
 Cut-off: staging commit 871fc63f0240, 2026-11-16 (the merge of this licence change)
 Third-party components shipped with Deskcheck are listed at the end of this file.
+The sample applications and their tests in the samples/ folder are licensed under the MIT License, whose text
+is in samples/LICENSE; the rest of Deskcheck is not.
 
 The files listed below are in Deskcheck's private source repository only, not in the release archive or the
 packages.
@@ -55,6 +57,12 @@ build/tests/fixtures/tiled-v1.12.2/
 Tiled (https://github.com/mapeditor/tiled), the three files of tag v1.12.2 that apps/tiled/deskcheck.patch changes
 Licence: GPL-2.0-or-later
 Licence text: LICENSES/GPL-2.0.txt
+
+tests/Deskcheck.Runner.Tests/Fixtures/print/
+DejaVu fonts 2.33 (https://dejavu-fonts.github.io), subsets of DejaVu Sans, Sans Bold and Sans Mono embedded in the
+print tests' two XPS printouts, notepad.xps and wordpad.xps
+Licence: Bitstream Vera Fonts licence and Arev Fonts licence; DejaVu changes in the public domain
+Licence text: LICENSES/DejaVu.txt
 
 apps/vscode/build.patch
 Code - OSS (https://github.com/microsoft/vscode)
