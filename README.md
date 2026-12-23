@@ -13,9 +13,11 @@ the [releases](https://github.com/Deskcheck/claude-plugin/releases). Website: [d
 
 With [Claude Code](https://claude.com/claude-code), on Windows x64 with Windows PowerShell 5.1 and git:
 
-1. `/plugin marketplace add Deskcheck/claude-plugin`
-2. `/plugin install deskcheck@deskcheck`
-3. `/deskcheck:setup` in your project.
+1. Get a license key: sign up at https://account.deskcheck.pro/signup for the free Community License; the key comes
+   by email. Setup asks you to enter it before the first run.
+2. `/plugin marketplace add Deskcheck/claude-plugin`
+3. `/plugin install deskcheck@deskcheck`
+4. `/deskcheck:setup` in your project.
 
 Setup installs the Deskcheck release archive, finds your application's technology, wires its adapter into a test
 build and runs a first case. A session that was already running needs `/reload-plugins` (or a restart) before
@@ -25,6 +27,7 @@ the runner's commands: [docs/cli.md](docs/cli.md).
 ## License
 
 Deskcheck is proprietary software under the Deskcheck Developer Tools License: see [LICENSE](LICENSE) and the
-[subscription terms](docs/subscription-terms.md). A free Community License for one named person is available on
-request, as are licences for approved open-source projects and for beta testers; purchase is on request. Write to
+[subscription terms](docs/subscription-terms.md). A free Community License for one named person: sign up at
+https://account.deskcheck.pro/signup. Licenses for approved open-source projects and for beta testers, and purchase,
+are on request. Write to
 hello@deskcheck.pro or use the contact on [deskcheck.pro](https://deskcheck.pro).
