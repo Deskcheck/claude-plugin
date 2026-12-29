@@ -83,6 +83,8 @@ project=${CLAUDE_PROJECT_DIR:-.}
 project_file="$project/deskcheck.toml"
 [ -f "$project_file" ] || project_file="$project/.deskcheck/journal.toml"
 read_journal "$project_file" project
+# No owner check here: this script runs only where Python cannot, and the file only decides whether its Journal warning shows;
+# what records is the Python hooks' answer, which reads the file only when its owner is trusted (pathgate.machine_distrust).
 read_journal "${ProgramData:-${PROGRAMDATA:-C:/ProgramData}}/Deskcheck/deskcheck.local.toml" machine
 read_journal "$project/deskcheck.local.toml" both
 journal=

@@ -19,6 +19,11 @@
          net9.0 build asks for Microsoft.WindowsDesktop.App 9 and never starts there. Major takes 9 where it is installed,
          else the lowest later major. -->
     <RollForward>Major</RollForward>
+    <!-- No packages.lock.json: built from an unpacked release, this project restores our own adapter package at the
+         version of that release, so a lock file would change with every version. In this repository, where
+         Directory.Build.props turns the lock files on for every other project, it references the adapter's project and
+         has no package. -->
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
   </PropertyGroup>
 
   <!-- The DPI-unaware build: dotnet build -c Release -p:DemoDpiMode=Unaware -o <a folder of its own>.

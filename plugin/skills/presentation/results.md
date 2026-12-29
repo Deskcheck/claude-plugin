@@ -12,5 +12,7 @@ suite's block has its own row.
 | 3 | no result: the runner faulted, with what it printed |
 | 4 | license refused: the runner refused the run before the application started, with its `license:` line |
 | 5 | quota used up: the runner refused the run before the application started, with its `license:` line (the month's total, the limit, the date the count starts again) |
+| 6 | not finished: no case failed, the environment interrupted a case, with what interrupted it |
+| 7 | wrong build: the application was not the build asked for, with the rule it broke; no case's verdict counts |
 | 70 | no result, with the cause the run's output names |
 | 71 | refused, nothing touched, with the precondition it names |

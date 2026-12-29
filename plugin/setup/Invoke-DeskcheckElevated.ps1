@@ -14,14 +14,23 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File <phase script> -Mode Write -ForUser <DOMAIN\user>
                -ResultPath <file> -LogPath <file> <the named arguments of -ArgumentsPath>
   -ArgumentsPath is a JSON object {"Name": value}: a string or number is passed as -Name value, true as the switch
-  -Name, false not at all. The files are under %LOCALAPPDATA%\Deskcheck\setup\logs, <phase>-<yyyyMMdd-HHmmss>.log
+  -Name, false not at all. A path among them (ProjectRoot, DeskcheckRoot, SourceVhd, FirstRun) is passed as a full
+  path, a relative one read against the current folder: the elevated process starts in another folder, and sees no
+  subst drive. The files are under %LOCALAPPDATA%\Deskcheck\setup\logs, <phase>-<yyyyMMdd-HHmmss>.log
   and .result.json; the phase writes its transcript to the log.
+
+  The golden phase also gets -AnsiCodePage <n>|none, the project's ANSI code page: its ProjectRoot's runner
+  (.deskcheck\bin\deskcheck.exe) is started here, before the prompt, and never in the elevated phase, because any
+  unelevated process of the account can replace that file. Started from an administrator terminal, this script is
+  elevated itself, and so is the runner it starts. The other phases start no runner. A golden run without a
+  ProjectRoot folder in its arguments, or with an AnsiCodePage of its own there, is a usage error.
 
   Prints one JSON object (schema deskcheck.elevated-run/1):
     {"schema", "phase", "exit_code", "result", "log"}
   result is the JSON the phase wrote to its result file, or null; a phase that refused wrote its envelope there.
 
-  Refused: the UAC prompt cancelled (setup.elevation_declined, nothing ran).
+  Refused: the UAC prompt cancelled (setup.elevation_declined, nothing ran); golden, before the prompt: the project's
+  runner is not there (setup.runner_missing) or cannot read its configuration (setup.config_unreadable).
 
   -Check runs nothing and prints {"schema": "deskcheck.elevation-check/1", "phase", "elevated", "prompt"}: elevated
   true when this process runs elevated already (Claude Code started from an administrator terminal), and then no UAC
@@ -104,6 +113,33 @@ function ConvertTo-Argument([string]$Value) {
     '"' + ([regex]::Replace($Value, '(\\*)("|$)', { param($m) $m.Groups[1].Value * 2 + $(if ($m.Groups[2].Value) { '\"' } else { '' }) })) + '"'
 }
 
+$named = $null
+if ($ArgumentsPath) { $named = [IO.File]::ReadAllText($ArgumentsPath) | ConvertFrom-Json }
+# The phases' arguments that name a file or a folder go on as full paths, made here, before the prompt: the elevated
+# process starts in another folder, where a relative path names something else, and it sees no subst drive of this one.
+# Every phase's path parameter belongs in this list. A path Windows cannot read stays as given: the phase refuses it.
+if ($named) {
+    foreach ($p in @($named.PSObject.Properties | Where-Object { $_.Name -in @('ProjectRoot', 'DeskcheckRoot', 'SourceVhd', 'FirstRun') })) {
+        if ($p.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($p.Value)) { continue }
+        try { $p.Value = Get-RealPath ([IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath([string]$p.Value))) } catch { }
+    }
+}
+# The golden phase needs the project's code page, which the project's own runner resolves: read here, before
+# the prompt, with this process's own rights (an administrator terminal's are elevated).
+$codePage = ''
+if ($Phase -eq 'golden') {
+    $root = [string](Get-Property $named 'ProjectRoot')
+    if ([string]::IsNullOrWhiteSpace($root) -or -not (Test-Path -LiteralPath $root -PathType Container)) {
+        Exit-Usage "-Phase golden needs ProjectRoot, the project's folder, in -ArgumentsPath: '$root'"
+    }
+    if ($named.PSObject.Properties['AnsiCodePage']) { Exit-Usage 'AnsiCodePage is not an argument to give: this script reads it from the project''s runner' }
+    $root = $root.TrimEnd('\')
+    $facts = if ($env:DESKCHECK_SETUP_FLEET_FACTS) { [IO.File]::ReadAllText($env:DESKCHECK_SETUP_FLEET_FACTS) | ConvertFrom-Json } else { $null }
+    $read = Read-ProjectAnsiCodePage $root $facts
+    if ($read.status -ne 'ok') { Exit-AnsiCodePageUnread $root $read }
+    $codePage = if ($null -ne $read.code_page) { [string]$read.code_page } else { 'none' }
+}
+
 $logs = Join-Path $env:LOCALAPPDATA 'Deskcheck\setup\logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -113,9 +149,8 @@ $resultPath = Join-Path $logs "$Phase-$stamp.result.json"
 $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (ConvertTo-Argument (Join-Path $PSScriptRoot $Scripts[$Phase])),
     '-Mode', 'Write', '-ForUser', (ConvertTo-Argument $ForUser), '-ResultPath', (ConvertTo-Argument $resultPath),
     '-LogPath', (ConvertTo-Argument $log))
-$named = $null
-if ($ArgumentsPath) {
-    $named = [IO.File]::ReadAllText($ArgumentsPath) | ConvertFrom-Json
+if ($codePage) { $argv += @('-AnsiCodePage', $codePage) }
+if ($named) {
     foreach ($p in $named.PSObject.Properties) {
         if ($p.Value -is [bool]) {
             if ($p.Value) { $argv += "-$($p.Name)" }

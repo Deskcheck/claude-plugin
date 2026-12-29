@@ -9,10 +9,13 @@
   (.claude-plugin\plugin.json). The releases root is DESKCHECK_RELEASES when set (the tests' seam), else
   %LOCALAPPDATA%\Deskcheck\releases. A release is installed when <root>\deskcheck-release.json names the version and
   <root>\runner\deskcheck.exe exists; with -Archive, also only when it names the commit the archive's marker names
-  (every build before a release has one version: a rebuilt archive of it replaces the folder, as an install does).
+  and <root>\installed-from.sha256 records that archive's hash (every build before a release has one version: a
+  rebuilt archive of it replaces the folder, as an install does).
   Without -Archive, also only when the published <zip>.sha256 names the hash the release recorded in
-  <root>\installed-from.sha256 (a local build of the version is replaced by the published archive); when that .sha256
-  cannot be read, or the release recorded none, the release stays. An install also makes <root>\inuse, the folder the
+  <root>\installed-from.sha256 (a local build of the version is replaced by the published archive, and so is a release
+  that recorded none, such as one unpacked by hand: nothing tells which build it is); when that .sha256 cannot be
+  read, the release stays, and so does, with no -Version either, a release that is itself the folder Claude Code has as
+  the plugin's marketplace ("from" below): it is the source. An install also makes <root>\inuse, the folder the
   fleet wrappers' leases go into.
 
   -Mode Show (the default) prints one JSON object (schema deskcheck.release-install/1) and changes nothing:
@@ -52,7 +55,8 @@
 
   -Archive deskcheck-<v>.zip with no -Version: <v> must be the plugin's version, the one the next setup scripts look
   for; another one is refused (what plugin_version). With -Version the developer means it, and names the release with
-  -DeskcheckRoot afterwards. When a parallel install finished first, its folder is kept and this one dropped.
+  -DeskcheckRoot afterwards. When a parallel install of the same archive (from a folder: of the
+  same commit) finished first, its folder is kept and this one dropped.
 
   When the archive of the plugin's own version (no -Version, no -Archive) is not published (no such file, HTTP 404),
   no release of it is installed, and the plugin comes from a Deskcheck clone (a development version is never
@@ -67,8 +71,8 @@
   setup.release_in_use (a project wrapper .deskcheck\deskcheck-fleet.ps1 holds a lease
   on the target folder - <root>\inuse\<pid>-<guid>.lock, held open while its gate runs; a lease no process holds is
   removed - or a process runs from it - its executable is under it, or its command line names it or a wrapper whose
-  text names it - or a file in it is held open, as an elevated runner's exe is; details.process): nothing is deleted
-  then;
+  text names it; that a process which started this script names this script's own path does not count - or a file in
+  it is held open, as an elevated runner's exe is; details.process): nothing is deleted then;
   setup.release_swap_failed (the new folder could not be moved in; the old one is moved back, details.old names it
   only when even that failed); and a usage error when neither
   LOCALAPPDATA nor DESKCHECK_RELEASES is set.
@@ -101,11 +105,11 @@ Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot 'lib\SetupCommon.ps1')
 
 # Installed: the marker names the version (and, when $Commit is given, that commit) and the runner is there; when
-# $Sha is given and the release recorded the hash of the archive it came from, that hash is $Sha.
+# $Sha is given, the release recorded $Sha as the hash of the archive it came from (none recorded: not that archive).
 function Test-Installed([string]$Root, [string]$V, [string]$Commit = '', [string]$Sha = '') {
     ((Get-ReleaseVersion $Root) -eq $V) -and (Test-ReleaseRunner $Root) -and
     (-not $Commit -or (Get-ReleaseCommit $Root) -eq $Commit) -and
-    (-not $Sha -or -not (Get-InstalledHash $Root) -or (Get-InstalledHash $Root) -eq $Sha)
+    (-not $Sha -or (Get-InstalledHash $Root) -eq $Sha)
 }
 
 # The hash of the archive a release was installed from (<root>\installed-from.sha256, written by this script), or ''.
@@ -174,12 +178,35 @@ function Get-ProcessesUnder([string]$Dir) {
     $prefix = $base + '\'
     $named = '(?i)' + [regex]::Escape($base) + '(\\|"|''|\s|$)'
     $wrappers = @{}
-    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $starters = Get-Starters $all
+    # The path of this script as a command line writes it, with either slash.
+    $self = '(?i)' + ([regex]::Escape($PSCommandPath) -replace '\\\\', '[\\/]')
+    @($all | Where-Object {
+            $line = [string]$_.CommandLine
+            if ($starters.ContainsKey([int]$_.ProcessId)) { $line = $line -replace $self, '' }
             $_.ProcessId -ne $PID -and (
                 ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) -or
-                ($_.CommandLine -and $_.CommandLine -match $named) -or
-                ($_.CommandLine -and (Test-WrapperNames $_.CommandLine $named $wrappers))) } |
+                ($line -and $line -match $named) -or
+                ($line -and (Test-WrapperNames $line $named $wrappers))) } |
         ForEach-Object { "$($_.Name) (pid $($_.ProcessId))" })
+}
+
+# The processes that started this one, up to the first that is gone, by id. The shell of a plugin loaded in place from the
+# release this replaces names this script, and so the folder: that alone is no use of it.
+function Get-Starters([object[]]$All) {
+    $byId = @{}
+    foreach ($p in $All) { $byId[[int]$p.ProcessId] = $p }
+    $found = @{}
+    $child = $byId[$PID]
+    while ($child) {
+        $parent = $byId[[int]$child.ParentProcessId]
+        # An id is given again after its process ended: a parent is never younger than its child.
+        if (-not $parent -or $found.ContainsKey([int]$parent.ProcessId) -or $parent.CreationDate -gt $child.CreationDate) { break }
+        $found[[int]$parent.ProcessId] = $true
+        $child = $parent
+    }
+    $found
 }
 
 # Whether a command line runs a project wrapper (...\.deskcheck\deskcheck-fleet.ps1) whose text names the folder.
@@ -329,16 +356,18 @@ if ($script:PluginVersionAsked -and -not (Find-InstalledRelease)) {
         exit 0
     }
 }
-# An archive is installed only when its marker's commit is the installed one: every build before a release has one
-# version, so a rebuilt archive of it replaces the folder. The published archive is installed only when its .sha256
-# names the hash the release recorded: a local build of the version (another commit) is replaced by it.
+# An archive is installed only when its marker's commit is the installed one and the release recorded that archive's
+# hash: every build before a release has one version, so a rebuilt archive of it replaces the folder. The published
+# archive is installed only when its .sha256 names the hash the release recorded: a local build of the version
+# (another commit) is replaced by it, and so is a release with no recorded hash.
 # The plugin's own version, when the folder Claude Code has as the plugin's marketplace is an unpacked release of it:
 # the release is taken from that folder, with no download; the commit in its marker is the one to match.
 if ($script:PluginVersionAsked) { $script:folder = Find-MarketplaceRelease }
 if ($script:folder) { $source = $script:folder }
 $wantCommit = if ($script:folder) { Get-ReleaseCommit $script:folder } elseif ($Archive) { Get-ArchiveCommit $Archive } else { '' }
 $wantSha = ''
-if (-not $Archive -and -not $script:folder -and (Test-Installed $root $Version) -and (Get-InstalledHash $root)) { $wantSha = Get-PublishedHash "$zipName.sha256" }
+if (-not $Archive -and -not $script:folder -and (Test-Installed $root $Version)) { $wantSha = Get-PublishedHash "$zipName.sha256" }
+if ($Archive -and (Test-Installed $root $Version $wantCommit)) { $wantSha = Get-Sha256 $Archive }
 if (Test-Installed $root $Version $wantCommit $wantSha) { Write-State 'installed' ''; exit 0 }
 # A local archive is checked against the .sha256 beside it; with none there it is refused before anything is
 # changed, unless the developer passes -NoChecksum for an archive of their own. Show refuses it too, so setup does
@@ -445,9 +474,9 @@ try {
         [IO.File]::WriteAllText((Join-Path $new 'installed-from.sha256'), "$zipSha  $zipName`n")
     }
     New-Item -ItemType Directory -Force -Path (Join-Path $new 'inuse') | Out-Null
-    # A parallel install (another session) may have finished meanwhile: keep its folder, drop this one. Its hash is
-    # not this archive's, so none is named.
-    if ($Archive -or $script:folder) { $wantCommit = Get-ReleaseCommit $new; $wantSha = '' } else { $wantSha = $zipSha }
+    # A parallel install of the same archive (another session) may have finished meanwhile: keep its folder, drop
+    # this one. A folder install has no archive, so its commit alone is compared.
+    if ($script:folder) { $wantCommit = Get-ReleaseCommit $new; $wantSha = '' } else { $wantSha = $zipSha }
     if (Test-Installed $root $Version $wantCommit $wantSha) { Write-State 'installed' ''; exit 0 }
     $movedAside = $false
     if (Test-Path -LiteralPath $root) {

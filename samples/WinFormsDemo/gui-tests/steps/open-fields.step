@@ -1,0 +1,5 @@
+# step: open-fields
+#
+# Ctrl+F opens the modal FieldsWindow (a plain, a masked and a read-only text field): the declared path of its catalogue.
+window MainWindow
+key MainWindow Ctrl+F

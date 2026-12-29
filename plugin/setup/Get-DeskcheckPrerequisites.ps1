@@ -89,8 +89,7 @@ function Test-StoreAlias([string]$Path) {
 # Every program of this name on PATH, in PATH order; for python, the Store alias left out. Other programs there
 # (winget) are the real ones.
 function Find-Program([string]$Name) {
-    @(Get-Command $Name -CommandType Application -All -ErrorAction SilentlyContinue |
-            Where-Object { $Name -ne 'python' -or -not (Test-StoreAlias $_.Source) } | ForEach-Object { $_.Source })
+    @(Find-ProgramOnPath $Name | Where-Object { $Name -ne 'python' -or -not (Test-StoreAlias $_) })
 }
 
 function Get-Version([string]$Text) {
@@ -130,7 +129,7 @@ function Get-PythonVersion([string]$Path) {
 
 # The python the plugin's hooks run: the first on PATH. The py launcher alone does not do, nor the Store alias.
 function Find-Python {
-    $first = @(Get-Command 'python' -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    $first = @(Find-ProgramOnPath 'python')
     if ($first.Count -eq 0 -or (Test-StoreAlias $first[0])) { return $null }
     Get-PythonVersion $first[0]
 }
@@ -236,18 +235,12 @@ function Add-UserPath([string[]]$Dirs) {
     if ($add.Count -gt 0) { Send-EnvironmentChange }
 }
 
-# The program a process started from now on runs for $Name: its Path is the machine Path, then the user Path.
+# The program a process started from now on runs for $Name: its Path is the machine Path, then the user Path. A relative
+# entry is passed over, as everywhere in setup: what this finds is run, and such an entry leads into the project.
 function Resolve-NewProcessProgram([string]$Name) {
     $entries = @(Get-PathEntries (Open-MachineEnvironment)) + @(Get-PathEntries (Open-UserEnvironment $false))
-    $extensions = @($env:PATHEXT -split ';' | Where-Object { $_ })
-    foreach ($entry in $entries) {
-        $dir = [Environment]::ExpandEnvironmentVariables($entry).Trim().Trim('"')
-        foreach ($ext in $extensions) {
-            try { $p = Join-Path $dir ($Name + $ext) } catch { continue }
-            if (Test-Path -LiteralPath $p -PathType Leaf) { return $p }
-        }
-    }
-    $null
+    $path = @($entries | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) }) -join ';'
+    Find-ProgramOnPath $Name $path | Select-Object -First 1
 }
 
 # --- installs -----------------------------------------------------------------------------------------------

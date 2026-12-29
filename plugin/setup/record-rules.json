@@ -1,0 +1,8 @@
+{
+  "schema": "deskcheck.record-rules/1",
+  "about": "The fleet readiness record's owner and rules, one source: Set-DeskcheckFleetRecord.ps1 sets them and asks whether a record still needs them; the host rule's session start (session_start.py) warns on an owner not in trusted_owners; every setup step that uses the machine folder refuses a path there whose owner is neither in it nor the account that runs (lib/MachinePathTrust.ps1 Get-MachinePathDistrust), and so do the fleet module for the machine file and the guest credential file (the same MachinePathTrust.ps1, packed beside the module with this file where the plugin is not) and the runner (MachineFileTrust.cs, this file built in). owner: the owner setup sets; trusted_owners: the owners an unelevated agent is not (Administrators, SYSTEM); full_control and read: the record's own rules, none inherited.",
+  "owner": "S-1-5-32-544",
+  "trusted_owners": ["S-1-5-32-544", "S-1-5-18"],
+  "full_control": ["S-1-5-32-544", "S-1-5-18"],
+  "read": ["S-1-5-32-545"]
+}

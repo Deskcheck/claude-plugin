@@ -1,7 +1,7 @@
 [deskcheck]
 format = 1
 tests  = "gui-tests"
-cases  = ["gui-tests/cases"]
+cases  = ["gui-tests/cases", "gui-tests/negative-cases"]
 
 [app]
 exe         = "bin/Release/net9.0-windows/WinFormsDemo.exe"

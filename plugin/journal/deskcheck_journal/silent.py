@@ -17,16 +17,22 @@ The prompts come from this session's transcript folder (the folder of the payloa
 folder the session was started in): entries of type `user` whose `gitBranch` is the branch, outside a subagent, typed
 by the Developer - not an entry whose `origin.kind` names someone else - and typed text that is not a meta entry, a
 tool result, a compaction summary, an interrupt or a tag Claude Code writes (a task notification, a slash command's
-lines, a message sent during a turn). A session started in another folder keeps its transcript elsewhere: its prompts
-are not seen. Their text is never kept. Interrupts fire no hook and are not counted. Any Event ends the stretch, also
-one the hooks did not write (the Agent's own record, a GUI run): a silence with such Events in it is missed.
+lines, a message sent during a turn). One that waited in the queue counts at the time it was typed (`sentAtMs`), when
+the hook stamps one typed in the terminal; its line stands where it ran. A session started in another folder keeps its
+transcript elsewhere: its prompts are not seen. Their text is never kept. Interrupts fire no hook and are not
+counted. Any Event ends the stretch, also one the hooks did not write (the Agent's own record, a GUI run): a silence
+with such Events in it is missed.
 
 Cheap: the transcripts are read only when the open stretch is 6 h or more, and only the files written since it began.
-Stdlib only; the hook fails open around check().
+Every file is read through pathgate (a transcript folder behind a link is not read). Stdlib only; the hook fails open
+around check().
 """
 import json
 import os
 from datetime import datetime, timezone
+
+from . import call as calls
+from . import pathgate  # stdlib only: every file read here goes through the gate
 
 SPAN = 6 * 3600  # seconds with no Event
 WINDOW = 10  # seconds between a typed prompt and its developer-message
@@ -36,7 +42,7 @@ CONTEXT = ("Telemetry: the hooks recorded nothing on {branch} from {start} to {e
 # Text Claude Code writes as a user entry that the Developer did not type (where the entry names no origin)
 # - and, even from the Developer, what the hook may not stamp at its own time: a message sent during a turn (inserted
 # later, in a system reminder) and a slash command's lines. Leaving one out counts fewer prompts, never a false gap.
-NOT_TYPED = ("[Request interrupted by user", "<task-notification>", "<command-name>", "<command-message>",
+NOT_TYPED = ("[Request interrupted by user", calls.TAG, "<command-name>", "<command-message>",
              "<command-args>", "<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>",
              "<bash-input>", "<bash-stdout>", "<bash-stderr>", "<user-prompt-submit-hook>", "<system-reminder>")
 
@@ -55,7 +61,7 @@ def _epoch(ts):
 def events(path):
     """[(id, epoch, type)] of the Journal at `path`, unreadable lines left out."""
     out = []
-    with open(path, "rb") as fh:
+    with pathgate.open_binary(path) as fh:
         for line in fh:
             try:
                 event = json.loads(line)
@@ -86,6 +92,14 @@ def _typed(entry, branch):
     return isinstance(content, str) and content.strip() != "" and not content.lstrip().startswith(NOT_TYPED)
 
 
+def _when(entry):
+    """The time the entry's prompt was typed; None when it is not known (a queued one without `sentAtMs`)."""
+    if entry.get("promptSource") == "queued":
+        sent = entry.get("sentAtMs")
+        return sent / 1000 if isinstance(sent, (int, float)) else None
+    return _epoch(entry.get("timestamp"))
+
+
 def prompts(folder, branch, since):
     """Epoch times of the typed prompts of `branch` in the transcripts of `folder` written at `since` or later, each
     entry once (a resumed session's transcript repeats earlier entries)."""
@@ -93,15 +107,15 @@ def prompts(folder, branch, since):
     # A quick filter before the JSON parse, whatever the spacing: the branch as a JSON string, and "user"
     needle = json.dumps(branch, ensure_ascii=False).encode("utf-8")
     try:
-        names = [n for n in os.listdir(folder) if n.endswith(".jsonl")]
+        names = [n for n in pathgate.listdir(folder) if n.endswith(".jsonl")]
     except OSError:
         return []
     for name in names:
         path = os.path.join(folder, name)
         try:
-            if os.path.getmtime(path) < since:
+            if pathgate.stat_of(path).st_mtime < since:
                 continue
-            with open(path, "rb") as fh:
+            with pathgate.open_binary(path) as fh:
                 for line in fh:
                     if needle not in line or b'"user"' not in line:
                         continue
@@ -109,7 +123,7 @@ def prompts(folder, branch, since):
                         entry = json.loads(line)
                     except ValueError:
                         continue
-                    when = _epoch(entry.get("timestamp"))
+                    when = _when(entry)
                     if when is not None and when >= since and _typed(entry, branch):
                         found[entry.get("uuid") or (name, when)] = when
         except OSError:
@@ -142,7 +156,7 @@ def check(worktree, transcript_path, now=None):
     if not transcript_path:
         return []
     journal = helper.Journal(worktree)
-    if not journal.branch or journal.path is None or not journal.path.exists():
+    if not journal.branch or journal.path is None or not pathgate.isfile(journal.path):
         return []
     now = now if now is not None else datetime.now(timezone.utc).timestamp()
     journal_events = events(journal.path)

@@ -29,11 +29,14 @@ nothing changed; ask with `AskUserQuestion` whether to ask again or stop. `setup
 `storage` key in `[fleet.groups.<g>]` (`details.storage`, as written) is not a single-quoted absolute folder
 on a fixed drive this machine has; tell the developer to fix that key in the machine file, then run this skill
 again. `setup.machine_file_unreadable`: the machine file could not be read or a key in it is not a value setup
-can use; report the message, nothing changed. `setup.machine_untrusted`: a file or folder under the machine
-folder (`details.reason` names it) is owned by another account or is a junction or link, so another account
-may have put it there; report the message, nothing changed; the developer removes it or makes Administrators
-its owner, then runs this skill again. The fleet's scripts come from the Deskcheck source (the installed
-release, or a clone): give the arguments JSON `"DeskcheckRoot": "<source>"`, the `source` that
+can use, or the plugin's own `setup/record-rules.json` is missing or cannot be used (the message names the
+file; the remedy is to reinstall the plugin); report the message, nothing changed.
+`setup.machine_untrusted`: a file or folder under the machine folder (`details.reason` names it) is owned by
+another account, is a junction or link, or its owner cannot be read, so another account may have
+put it there; report the message, nothing changed; the developer does what the message says, then
+runs this skill again. Never remove, rename or take over that path yourself: it may be another account's
+fleet. The fleet's scripts come from the Deskcheck source (the installed release, or a clone): give the
+arguments JSON `"DeskcheckRoot": "<source>"`, the `source` that
 `Install-DeskcheckRunner.ps1 -ProjectRoot . -Mode Show` names, since the elevated phase may run as another
 account. `setup.no_deskcheck_source` (a Show refuses it before any prompt: neither a release nor a clone):
 install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` for a clone's path, then add
@@ -63,7 +66,7 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    (an empty `-Group ""` is dropped by a PowerShell host and the script fails). The first run has no `-Group`.
    The lane group a named group (the pin, the first output's `project_group`, or a group the developer asked
    for whose golden lists the project): run this script again with `-Group "<group>"`, and judge everything
-   below - `fleet`, `golden`, `lanes`, `cores_per_vm`, `scaling`, `display_language`, `rdp_probe`,
+   below - `fleet`, `golden`, `lanes`, `cores_per_vm`, `scaling`, `language`, `rdp_probe`,
    `regional_format` - from that second output
    only; the first output's fields are the default group's, which may be a fleet built by hand that this group
    does not touch. A project more than one golden lists is, in the second output, the named group's
@@ -114,20 +117,24 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    below.
 
    **Display language** (a named group only; the default group runs en-US and gets no `-DisplayLanguage`).
-   The group has lanes: their Windows display language is `display_language`, else none; say it, ask
-   nothing, use it (none: pass nothing). Otherwise ask with `AskUserQuestion` "In which Windows display
-   language should this group's lanes run?", the options `None - keep en-US (Recommended)` and Other (a
-   language tag such as `uk-UA`). Say in one line that it changes the text of every window Windows draws in
-   the group's lanes (message boxes, common dialogs), so catalogues and expected texts need to be captured
-   under it. A language other than en-US needs its Windows language pack in the golden: a golden built for
-   it (`/deskcheck:golden -Group <group> -DisplayLanguage <tag>`, which installs the pack from the machine
-   file's `[fleet.language_packs.<tag>]` table). A golden that already holds the language needs no table. A
-   lane keeps the display language of its golden-idle: `setup.display_language_differs` means the group's
-   finished lanes already run in another one; show its remedy as given. When the golden holds the asked
-   language it is the re-take of each lane's golden-idle, as for the regional format, with
-   `take-golden-idle.ps1 -Force -DisplayLanguage <asked> -Name <lane>`; when it does not, it is the
-   language written into the group's table, `/deskcheck:golden -Group <group> -Replace` (the pack installed,
-   the lanes removed), then this skill again. The answer is `<display language>` below.
+   The developer or `/deskcheck:golden` named a language for this run, or answered `None` there: use that
+   and ask nothing, also when the group has lanes. Otherwise the state's `language` decides.
+   `language.ask` null: the group's language is `language.wanted` (null: none, en-US); say it, ask nothing,
+   use it (none: pass nothing). A developer who wants en-US for a group with another language recorded names
+   `en-US`. `language.ask` `lanes`: ask with `AskUserQuestion` "In which Windows display language should
+   this group's lanes run?", the options `None - keep en-US (Recommended)` and Other (a language tag such
+   as `uk-UA`). Say in one line
+   that it changes the text of every window Windows draws in the group's lanes (message boxes, common
+   dialogs), so catalogues and expected texts need to be captured under it. A language other than en-US
+   needs its Windows language pack in the golden: a golden built for it (`/deskcheck:golden -Group <group>
+   -DisplayLanguage <tag>`, which installs the pack from the machine file's `[fleet.language_packs.<tag>]`
+   table). A golden that already holds the language needs no table. A lane keeps the display language of
+   its golden-idle: `setup.display_language_differs` means the group's finished lanes already run in
+   another one; show its remedy as given. When the golden holds the asked language it is the re-take of
+   each lane's golden-idle, as for the regional format, with `take-golden-idle.ps1 -Force -DisplayLanguage
+   <asked> -Name <lane>`; when it does not, it is the language written into the group's table,
+   `/deskcheck:golden -Group <group> -Replace` (the pack installed, the lanes removed), then this skill
+   again. The answer is `<display language>` below.
 
    **RDP probe** (a named group only). Ask nothing: `rdp_probe` true passes `-RdpProbe`, else nothing. Pass
    it on a group without it only when the developer asks for the desktop-over-RDP probe in its lanes; a lane
@@ -234,10 +241,21 @@ install the release (`/deskcheck:setup` step 1), or ask with `AskUserQuestion` f
    - Name as source folders only what those files are built from: not a folder that holds the tests or the
      build's output (every edit of a case would read as a newer source), and not the sources of a library
      whose file `-BuildFile` does not name (its rebuild would leave the compared files as they were).
+   - Give `-SourceFilter` whenever you give `-SourceDir`: without it every file there counts, and a map
+     file or a log that the build writes beside the sources refuses each run. Folders named `bin` or `obj`,
+     in any case, are not read: sources in such a folder need it named in `-SourceDir` too.
 
    Ask the developer once when the build does not show them. An application that is not built from this
    repository gets none of the three: say that the gate then compares no build with its sources. Pass the
    same values to Show and to Write.
+
+   `drops` in Show's answer is not empty: the wrapper there compares the application's build with the
+   sources in these folders, and yours would compare nothing. Run Show again with the folders of `drops` as
+   `-SourceDir`, not those in the wrapper's text (it keeps them relative to the repository), and with the
+   `-SourceFilter` and `-BuildFile` values of `.deskcheck\deskcheck-fleet.ps1`. An older setup cut a build
+   file's path at a comma in it (`'C:\Contoso', 'Inc\out\*.bpl'`): take that path from the build again. Only
+   when the developer says that the check is to go, write without them. With a comma in the project's path and
+   several folders in `drops`, give them relative to the project: a list is cut at every comma.
 
    `written`: skip it and say so. `write` or `differs`: say that `.deskcheck\deskcheck-fleet.ps1` (this
    machine's wrapper of the gate, git-ignored) is written and a `## Fleet` section is added to

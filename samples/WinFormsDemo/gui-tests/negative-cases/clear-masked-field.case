@@ -1,0 +1,11 @@
+# case: clear-masked-field
+# A NEGATIVE case: it must FAIL, exit 1. The mask 99-99 of this WinForms field keeps its separator whatever is
+# deleted, so `clear` cannot empty the field and names what is left. What that is differs by toolkit and adapter
+# (blanks, prompt characters or nothing around the separator), so the lines below hold the text around it. It lives
+# outside the suites; judge it with build\Test-NegativeCase.ps1.
+# expect-exit: 1
+# expect: clear 'mskCode' - "
+# expect: " is left
+include open-fields
+window FieldsWindow
+clear FieldsWindow mskCode

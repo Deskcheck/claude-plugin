@@ -17,5 +17,12 @@ hands over to the case's next line: write the `answer` right after the `drop`. E
 box is answered, and the case fails at its next drop or at `(end)` when it has not. A `WM_DROPFILES` target's box
 does not hold Explorer.
 
+A target that has moved or is hidden by the time Explorer's drag has started (a panel that opens or reflows late) fails
+the `drop`, which says so: wait for the form to settle first. What the application changes inside its window once the
+files are over it (a drop panel, another caption) does not fail the line, and neither does a target that moves away then
+and gets no files, or an application that does not say where the target is, so always assert what the drop must have done.
+A drop panel that is a top-level window of its own does fail the line. When a `drop` passed and the application has no files,
+read the report's `Drops:` section: it gives the release point, the window and the control there, and the target's place.
+
 Find out which route each drop target uses before you plan a case: an OLE target carries the window property
 `OleDropTargetInterface` (`GetProp`), and the toolkit tells you the rest.

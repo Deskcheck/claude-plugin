@@ -45,11 +45,11 @@
   with clone-gui-vm.ps1 -DisplayLanguage <tag> and the group's table gets display_language = '<tag>'. The default
   group runs en-US (setup.display_language_default_group); a language different from the recorded one while the group
   has finished lanes is refused (setup.display_language_differs). The golden must hold the language's pack: when there is a
-  lane to clone, a language other than en-US with no [fleet.language_packs.<tag>] table in the machine file is
-  refused (setup.display_language_no_pack), and a table setup cannot read too (setup.language_pack_invalid), and so is
-  a language the golden's record does not list (setup.display_language_not_in_golden: golden-projects.json languages,
-  en-US alone when it lists none; the remedy is /deskcheck:golden -Group <g> -DisplayLanguage <tag>), in Show too,
-  before any VM step.
+  lane to clone, a language other than en-US that the golden's record does not list
+  (golden-projects.json languages; en-US alone when it lists none) is refused, in Show too, before any VM step: with no
+  [fleet.language_packs.<tag>] table in the machine file as setup.display_language_no_pack, with a table setup cannot
+  read as setup.language_pack_invalid, else as setup.display_language_not_in_golden (the remedy is
+  /deskcheck:golden -Group <g> -DisplayLanguage <tag>). The fleet state decides all of it (its language object).
 
   -RdpProbe gives a named group's lanes the desktop-over-RDP probe; without it, the group's recorded rdp_probe. Each
   new lane is cloned with clone-gui-vm.ps1 -RdpProbe and the group's table gets rdp_probe = true. Refused on the
@@ -129,14 +129,7 @@ if ($RegionalFormat) {
         Exit-Refused 'setup.regional_format_default_group' 'the default group runs en-US: a regional format belongs to a named lane group (/deskcheck:golden -Group <g>, then /deskcheck:lanes)' ([ordered]@{ asked = $askedFormat })
     }
 }
-$askedLanguage = ''
-if ($DisplayLanguage) {
-    $askedLanguage = [string](ConvertTo-RegionalFormatName $DisplayLanguage)
-    if (-not $askedLanguage) { Exit-Usage "-DisplayLanguage is a language tag such as uk-UA (a specific culture): '$DisplayLanguage'" }
-    if (-not $Group) {
-        Exit-Refused 'setup.display_language_default_group' 'the default group runs en-US: a display language belongs to a named lane group (/deskcheck:golden -Group <g>, then /deskcheck:lanes)' ([ordered]@{ asked = $askedLanguage })
-    }
-}
+$askedLanguage = Get-AskedDisplayLanguageOrRefuse $DisplayLanguage $Group
 if ($RdpProbe -and -not $Group) {
     Exit-Refused 'setup.rdp_probe_default_group' 'the default group keeps Remote Desktop off: the RDP probe belongs to a named lane group (/deskcheck:golden -Group <g>, then /deskcheck:lanes)' $null
 }
@@ -153,7 +146,8 @@ $Paths = Get-FleetPathsOrRefuse $Group
 if ($Mode -eq 'Write') { Initialize-MachineFolder $Paths $ForUser }
 if ($Group -and $null -eq $Paths.ip_block) { Exit-Usage "lane group '$Group' has no ip_block of its own in its [fleet.groups.$Group] table (none, or another group's): run /deskcheck:golden for it" }
 $global:LASTEXITCODE = 0
-$stateJson = & (Join-Path $PSScriptRoot 'Get-DeskcheckFleetState.ps1') -Group $Group
+# Write is elevated: the state it reads must not start the project's runner.
+$stateJson = & (Join-Path $PSScriptRoot 'Get-DeskcheckFleetState.ps1') -Group $Group -DisplayLanguage $askedLanguage -NoRunner:($Mode -eq 'Write')
 if ($LASTEXITCODE) {
     # The state printed its own refusal; an elevated run's result file says so too, never nothing.
     $stateExit = $LASTEXITCODE
@@ -205,13 +199,11 @@ if ($idleLanes.Count -and $askedFormat -and $askedFormat -ne [string]$wasFormat)
         "take-golden-idle.ps1 -Force -RegionalFormat $askedFormat -Name <lane>") ([ordered]@{
             group = $Group; recorded = $wasFormat; asked = $askedFormat; lanes = $idleLanes })
 }
-# The group's lanes have the recorded display language, or none, compared as the culture spells it; none is the
-# golden's own en-US, so asking en-US of lanes with none recorded is no difference.
-$wasLanguage = Get-Property $State 'display_language'
-$language = if ($askedLanguage) { $askedLanguage } else { [string]$wasLanguage }
-$heldLanguage = if ([string]$wasLanguage) { [string]$wasLanguage } else { 'en-US' }
-if ($idleLanes.Count -and $askedLanguage -and $askedLanguage -ne $heldLanguage) {
-    Exit-Refused 'setup.display_language_differs' (Get-DisplayLanguageDiffersMessage ([string]$wasLanguage) $askedLanguage $Group @(Get-StateGoldenLanguages $State)) ([ordered]@{
+# The display language is the fleet state's verdict (its language object): the asked one, else the recorded one.
+$language = [string]$State.language.wanted
+if ($State.language.differs) {
+    $wasLanguage = $State.display_language
+    Exit-Refused 'setup.display_language_differs' (Get-DisplayLanguageDiffersMessage ([string]$wasLanguage) $askedLanguage $Group $State.language.in_golden @(Get-StateGoldenLanguages $State)) ([ordered]@{
             group = $Group; recorded = $wasLanguage; asked = $askedLanguage; lanes = $idleLanes })
 }
 # The RDP probe is set up only when a lane is cloned, before its golden-idle: lanes made without it keep none.
@@ -245,23 +237,20 @@ for ($n = 1; $n -le $Count; $n++) {
     $name = $Paths.lane_prefix + $n.ToString('00')
     if ($existing -notcontains $name -or $unfinished -contains $name) { $create += $name; $addresses += (Get-LaneAddress $Paths $n) }
 }
-# A display language needs its Windows language pack in the golden, which installs the packs the machine file names:
-# with a lane to clone, a language the golden does not hold is refused before any VM step - with no
-# [fleet.language_packs.<tag>] table to install it from, or with one and the golden not yet built with it. A golden that
-# holds it needs no table. en-US is the golden's own language and needs none.
-# The golden's record lists the guest's languages when it was sealed (none listed: sealed before it recorded them,
-# en-US alone). Without the language the clone would fail at the display language.
-$goldenLanguages = @(Get-StateGoldenLanguages $State)
-if ($create.Count -and $language -and $language -ne 'en-US' -and -not @($goldenLanguages | Where-Object { $_ -ieq $language }).Count) {
-    $machineText = if (Test-Path -LiteralPath $Paths.machine_file -PathType Leaf) { [IO.File]::ReadAllText($Paths.machine_file) } else { '' }
-    try { $packs = @(Get-FleetLanguagePacks $machineText) }
-    catch { Exit-Refused 'setup.language_pack_invalid' $_.Exception.Message ([ordered]@{ machine_file = $Paths.machine_file }) }
-    if (-not @($packs | Where-Object { [string]$_.language -eq $language }).Count) {
+# With a lane to clone, a language the golden does not hold (the fleet state's language.in_golden) is refused before any
+# VM step: the clone would fail at the display language. Its pack table picks the remedy; a golden that holds the
+# language needs no table.
+if ($create.Count -and -not $State.language.in_golden) {
+    if ($State.language.pack_table -eq 'unreadable') {
+        Exit-Refused 'setup.language_pack_invalid' $State.language.pack_table_error ([ordered]@{ machine_file = $Paths.machine_file })
+    }
+    if ($State.language.pack_table -eq 'absent') {
         Exit-Refused 'setup.display_language_no_pack' ("display language $language needs its Windows language pack, and the machine file " +
             "($($Paths.machine_file)) has no [fleet.language_packs.$language] table: add it (pack, pack_sha256, basic_features, " +
             "basic_features_sha256), run /deskcheck:golden -Group $Group -DisplayLanguage $language, which installs the pack, then this phase again") ([ordered]@{
                 group = $Group; display_language = $language; machine_file = $Paths.machine_file })
     }
+    $goldenLanguages = @(Get-StateGoldenLanguages $State)
     Exit-Refused 'setup.display_language_not_in_golden' ("display language $language is not in this group's golden image, which " +
         "holds $($goldenLanguages -join ', '): run /deskcheck:golden -Group $Group -DisplayLanguage $language, which installs " +
         "its pack and records the language for the group, then this phase again") ([ordered]@{

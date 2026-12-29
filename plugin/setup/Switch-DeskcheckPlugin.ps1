@@ -65,18 +65,21 @@
   disabled where it was. The plugin that runs changes only when Claude Code is restarted.
 
   When add, an install, a disable, or the confirm fails, it puts the previous marketplace back (remove, add its folder
-  or repository, the same installs and disables; no install when the plugin was installed nowhere before) and refuses
+  or repository, with the branch or tag it was pinned to and its sparse paths, the same installs and disables; no
+  install when the plugin was installed nowhere before) and refuses
   setup.plugin_switch_failed: details.step (remove, add, install, disable or confirm), details.exit_code,
   details.output (the last 20 lines), details.previous (the folder or repository put back, or null when there was
   none), details.restored (whether putting it back succeeded; when it did not, the message gives the commands to run
   by hand, one numbered command a line, starting with claude plugin marketplace remove deskcheck while a deskcheck
-  marketplace is there; when it did, the message names the skipped installs that were not made again, and on a
+  marketplace is there; when it did, the message says "as before" only when Claude Code's files, read again, say so,
+  else names what differs - the source or its branch or tag, its sparse paths, its automatic update, a settings file
+  that declared the marketplace and no longer does (remove takes it out of every scope), an install that is missing or
+  has another version - and names the skipped installs that were not made again, and on a
   reinstall run - the previous folder is the target - any install whose cache still differs from the release),
   details.leftover (with no previous marketplace: the deskcheck marketplace's folder the failed
   switch left, or null; the message gives the commands that finish the switch and the one that undoes it) and
   details.target (the release folder it switched to). A failed remove has changed nothing: nothing is put back,
-  restored is true, and the message says nothing was changed. A ref that a git or github source names is not given to
-  add again: claude plugin marketplace add --help (2.1.337) names no way to give one.
+  restored is true, and the message says nothing was changed.
 
   Refused, with nothing run: setup.marketplace_is_clone (details.current); setup.release_not_installed (the target
   is no complete installed release: details.target, details.missing, details.clone - the target is a Deskcheck
@@ -84,8 +87,9 @@
   setup.claude_plugins_unreadable (known_marketplaces.json, installed_plugins.json or a settings file the disables are
   read from is there but empty or does not parse, so the marketplace, the installs or the disables to keep cannot be
   known: details.file); setup.marketplace_not_restorable (the deskcheck marketplace's source names no folder,
-  repository or URL that claude plugin marketplace add takes, so a failed switch could not put it back:
-  details.current, details.source); setup.no_install_left (every deskcheck@deskcheck entry is skipped, so the switch
+  repository or URL that claude plugin marketplace add takes, or names a marketplace file at a path of its own in the
+  repository, which add takes no option for, so a failed switch could not put it back: details.current,
+  details.source); setup.no_install_left (every deskcheck@deskcheck entry is skipped, so the switch
   would leave the plugin installed nowhere: details.skipped); setup.release_unreadable (a file of
   <target>\skills\claude cannot be read, so no cache can be compared with the release - it is no stale cache:
   details.target, details.file); setup.no_claude_cli (Write only: no claude on PATH and no DESKCHECK_CLAUDE_EXE
@@ -118,7 +122,7 @@ $PluginKey = "$MarketplaceName@$MarketplaceName"
 
 # A version x.y.z as a [version] that compares as numbers, or $null.
 function ConvertTo-ReleaseVersion([string]$Text) {
-    if ($Text -notmatch '^\d+\.\d+\.\d+$') { return $null }
+    if ($Text -notmatch '^\d+\.\d+\.\d+\z') { return $null }
     try { [version]$Text } catch { $null }
 }
 
@@ -158,27 +162,40 @@ function Read-JsonFile([string]$Path) {
     [pscustomobject]@{ exists = $true; doc = $doc; ok = $null -ne $doc }
 }
 
-# The deskcheck marketplace as known_marketplaces.json has it: {location, argument, kind} - its folder
+# The deskcheck marketplace as known_marketplaces.json has it: {location, argument, kind, path, sparse, auto} - its folder
 # (installLocation, else a directory source's path; $null when neither), what `claude plugin marketplace add` takes to
-# make it again (a folder, a repository or a URL; $null when none) and its source's kind - or $null when there is none
-# (no file, no entry, or a file that does not parse).
+# make it again (a folder, a repository with #<branch or tag>, or a URL; $null when none), its source's kind, the
+# marketplace file's place in the repository when it is not the usual one (else ''), the sparse paths of its checkout and
+# whether it updates by itself - or $null when there is none (no file, no entry, or a file that does not parse).
 function Get-CurrentMarketplace {
     $doc = (Read-JsonFile (Get-KnownMarketplacesPath)).doc
     if (-not $doc -or -not $doc.PSObject.Properties[$MarketplaceName]) { return $null }
     $entry = $doc.$MarketplaceName
     $location = $null
     $argument = $null
+    $path = ''
+    $sparse = @()
     $kind = ''
     if ($entry.PSObject.Properties['source'] -and $entry.source) {
         $src = $entry.source
         $kind = if ($src.PSObject.Properties['source']) { [string]$src.source } else { '' }
-        foreach ($name in 'path', 'repo', 'url') {
+        # A github or git source may hold a path too: marketplace.json's place inside the repository, no folder here.
+        $order = if ($kind -in 'github', 'git') { 'repo', 'url' } else { 'path', 'repo', 'url' }
+        foreach ($name in $order) {
             if ($src.PSObject.Properties[$name] -and [string]$src.$name) { $argument = [string]$src.$name; break }
+        }
+        if ($argument -and $kind -in 'github', 'git') {
+            # The branch or tag it was pinned to: claude plugin marketplace add takes it as <repository>#<ref>.
+            if ($src.PSObject.Properties['ref'] -and [string]$src.ref) { $argument += '#' + [string]$src.ref }
+            if ($src.PSObject.Properties['path'] -and [string]$src.path) { $path = [string]$src.path }
+            if (($path.Replace('\', '/') -replace '^\./', '') -eq '.claude-plugin/marketplace.json') { $path = '' }
+            if ($src.PSObject.Properties['sparsePaths']) { $sparse = @($src.sparsePaths | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
         }
         if ($kind -eq 'directory' -and $argument) { $location = $argument }
     }
     if ($entry.PSObject.Properties['installLocation'] -and [string]$entry.installLocation) { $location = [string]$entry.installLocation }
-    [pscustomobject]@{ location = $location; argument = $argument; kind = $kind }
+    $auto = [bool]($entry.PSObject.Properties['autoUpdate'] -and $entry.autoUpdate)
+    [pscustomobject]@{ location = $location; argument = $argument; kind = $kind; path = $path; sparse = $sparse; auto = $auto }
 }
 
 # The deskcheck@deskcheck entries of installed_plugins.json, each {scope, project (projectPath or $null), version,
@@ -375,7 +392,7 @@ function Find-ClaudeCli {
         if (Test-Path -LiteralPath $env:DESKCHECK_CLAUDE_EXE -PathType Leaf) { return $env:DESKCHECK_CLAUDE_EXE }
         return $null
     }
-    @(Get-Command 'claude' -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })[0]
+    @(Find-ProgramOnPath 'claude')[0]
 }
 
 function Get-State {
@@ -408,8 +425,10 @@ function Write-State($State) {
     [Console]::Out.Write((ConvertTo-AsciiJson (ConvertTo-Json -Depth 5 -InputObject $State)) + "`n")
 }
 
+# claude writes UTF-8 whatever the console's code page is. What cmd.exe itself says for an npm claude.cmd (node is not on
+# PATH, say) is in the console's code page: its letters outside ASCII are lost here; the exit code is not affected.
 function Invoke-Claude([string[]]$Arguments, [string]$WorkingDirectory = '') {
-    try { Invoke-Program $claude $Arguments @{} $WorkingDirectory }
+    try { Invoke-Program $claude $Arguments @{} $WorkingDirectory -Encoding ([Text.Encoding]::UTF8) }
     catch { [pscustomobject]@{ Code = $null; Lines = @($_.Exception.Message) } }
 }
 
@@ -458,6 +477,43 @@ function Format-CommandList([string[]]$Commands) {
     (@($Commands) | ForEach-Object { $n++; "$n. $_" }) -join "`n"
 }
 
+# The settings files of the plan's scopes that declare the deskcheck marketplace (extraKnownMarketplaces).
+function Get-DeclaringFiles($Plan) {
+    $files = @(Get-SettingsFile 'user' '') + @($Plan.installs | Where-Object { $_.project } | ForEach-Object { Get-SettingsFile $_.scope $_.project })
+    foreach ($file in @($files | Select-Object -Unique)) {
+        $doc = (Read-JsonFile $file).doc
+        if (-not $doc -or -not $doc.PSObject.Properties['extraKnownMarketplaces'] -or -not $doc.extraKnownMarketplaces) { continue }
+        if ($doc.extraKnownMarketplaces.PSObject.Properties[$MarketplaceName]) { $file }
+    }
+}
+
+# What is not as it was once the previous marketplace is back, read from Claude Code's files again (add says 0 also when
+# it leaves a part out): the marketplace's source, sparse paths, automatic update and declarations, and an install that is
+# missing or has another version (a repository's branch moved on since). Nothing: as before.
+function Get-RestoreDifferences {
+    $there = Get-CurrentMarketplace
+    if (-not $there) { 'known_marketplaces.json does not name it' }
+    else {
+        if ($there.argument -ne $before.argument -and (Get-FolderKey $there.argument) -ne (Get-FolderKey $before.argument)) {
+            "its source is $($there.argument), it was $($before.argument)"
+        }
+        if (($there.sparse -join '|') -ne ($before.sparse -join '|')) { "its sparse paths are '$($there.sparse -join ' ')', they were '$($before.sparse -join ' ')'" }
+        if ($there.auto -ne $before.auto) { "its automatic update is $(if ($there.auto) { 'on' } else { 'off' }), it was $(if ($before.auto) { 'on' } else { 'off' })" }
+    }
+    $declaring = @(Get-DeclaringFiles $plan)
+    foreach ($file in $declaredBefore) { if ($declaring -notcontains $file) { "$file does not declare the marketplace any more" } }
+    if ($plan.fresh) { return }
+    $now = @(Get-PluginInstalls)
+    foreach ($i in $plan.installs) {
+        $key = Get-FolderKey $i.project
+        $same = { $_.scope -eq $i.scope -and (Get-FolderKey $_.project) -eq $key }
+        $was = @($installsBefore | Where-Object $same)[0]
+        $is = @($now | Where-Object $same)[0]
+        if (-not $is) { "the plugin is not installed at $(Format-Install $i), run: $(Get-InstallCommands ([pscustomobject]@{ installs = @($i) }) @())" }
+        elseif ($was -and $was.version -ne $is.version) { "the plugin at $(Format-Install $i) is version $($is.version), it was $($was.version)" }
+    }
+}
+
 # Puts the previous marketplace back and refuses setup.plugin_switch_failed for the step that failed. A failed remove
 # has changed nothing, so nothing is put back.
 function Exit-SwitchFailed([string]$Step, $Result, [string]$Message) {
@@ -474,16 +530,26 @@ function Exit-SwitchFailed([string]$Step, $Result, [string]$Message) {
         $backDisabled = @()
         if (-not $plan.fresh) { $backDisabled = @($disabled) }
         if (Get-CurrentMarketplace) { $null = Invoke-Claude @('plugin', 'marketplace', 'remove', $MarketplaceName) }
-        $add = Invoke-Claude @('plugin', 'marketplace', 'add', $previous)
+        $sparse = @($before.sparse)
+        $addArguments = @('plugin', 'marketplace', 'add', $previous)
+        if ($sparse.Count -gt 0) { $addArguments += @('--sparse') + $sparse }
+        $add = Invoke-Claude $addArguments
         if ($add.Code -eq 0 -and $null -eq (Invoke-Installs $back)) { $restored = $null -eq (Invoke-Disables $backDisabled) }
-        $said = if ($restored -and $plan.fresh) { "the previous marketplace $previous is back, with the plugin installed nowhere, as before" }
+        # @() around the whole if: its value goes down the pipeline, where an empty list becomes $null, which has no Count.
+        $unlike = @(if ($restored) { Get-RestoreDifferences })
+        $said = if ($restored -and $plan.fresh) {
+                    if ($unlike.Count -gt 0) { "the previous marketplace $previous is back, with the plugin installed nowhere, but not as before: $($unlike -join '; ')" }
+                    else { "the previous marketplace $previous is back, with the plugin installed nowhere, as before" }
+                }
                 elseif ($restored) {
-                    $words = "the previous marketplace $previous is back, installed as before"
+                    $words = if ($unlike.Count -gt 0) { "the previous marketplace $previous is back, but not as before: $($unlike -join '; ')" }
+                             elseif (@($plan.skipped).Count -gt 0) { "the previous marketplace $previous is back, but not with every install" }
+                             else { "the previous marketplace $previous is back, installed as before" }
                     # A reinstall run puts back the target itself: its installs may still hold the old cached copy.
                     $stale = @()
                     if ((Get-FolderKey $previous) -eq (Get-FolderKey $target)) { $stale = @(Get-StaleInstalls $plan $Version) }
                     if ($stale.Count -gt 0) {
-                        $words += ", but the plugin cache still differs from the release at $(@($stale | ForEach-Object { "$(Format-Install $_) ($($_.install_path))" }) -join '; ')"
+                        $words += "; the plugin cache still differs from the release at $(@($stale | ForEach-Object { "$(Format-Install $_) ($($_.install_path))" }) -join '; ')"
                     }
                     if (@($plan.skipped).Count -gt 0) {
                         $words += "; not made again (skipped): $(@($plan.skipped | ForEach-Object { "$(Format-Install $_) ($($_.reason))" }) -join '; ')"
@@ -493,7 +559,7 @@ function Exit-SwitchFailed([string]$Step, $Result, [string]$Message) {
                 else {
                     $commands = @()
                     if (Get-CurrentMarketplace) { $commands += "claude plugin marketplace remove $MarketplaceName" }
-                    $commands += "claude plugin marketplace add `"$previous`""
+                    $commands += "claude plugin marketplace add `"$previous`"" + $(if ($sparse.Count -gt 0) { ' --sparse ' + (@($sparse | ForEach-Object { "`"$_`"" }) -join ' ') })
                     $commands += @(Get-InstallCommands $back $backDisabled)
                     "the previous marketplace $previous could not be put back; run these by hand:`n$(Format-CommandList $commands)"
                 }
@@ -535,6 +601,7 @@ foreach ($file in (Get-KnownMarketplacesPath), (Get-InstalledPluginsPath)) {
     }
 }
 $before = Get-CurrentMarketplace
+$installsBefore = @(Get-PluginInstalls)
 if ($before -and (Test-CloneFolder $before.location)) {
     Exit-Refused 'setup.marketplace_is_clone' "the deskcheck marketplace is the Deskcheck clone $($before.location): a developer's own tree is never switched; switch it by hand if you mean to" ([ordered]@{ current = $before.location })
 }
@@ -574,6 +641,9 @@ if ($gaps.Count -gt 0) {
 if ($before -and -not $before.argument) {
     Exit-Refused 'setup.marketplace_not_restorable' "the deskcheck marketplace (source $($before.kind), at $($before.location)) names no folder, repository or URL that claude plugin marketplace add takes, so a failed switch could not put it back; switch it by hand" ([ordered]@{ current = $before.location; source = $before.kind })
 }
+if ($before -and $before.path) {
+    Exit-Refused 'setup.marketplace_not_restorable' "the deskcheck marketplace $($before.argument) keeps its marketplace file at $($before.path), and claude plugin marketplace add has no option for that, so a failed switch could not put it back; nothing was run: switch it by hand" ([ordered]@{ current = $before.location; source = $before.kind })
+}
 $claude = Find-ClaudeCli
 $plan = Get-InstallPlan ([bool]$claude -and $claude -match '\.(cmd|bat)$')
 if (@($plan.installs).Count -eq 0) {
@@ -581,6 +651,7 @@ if (@($plan.installs).Count -eq 0) {
     Exit-Refused 'setup.no_install_left' "every install of $PluginKey would be skipped ($where), so the switch would leave the plugin installed nowhere; nothing was run: install it by hand where you use it" ([ordered]@{ skipped = @($plan.skipped) })
 }
 $disabled = @(Get-DisabledScopes $plan)
+$declaredBefore = @(Get-DeclaringFiles $plan)
 $null = Get-ReleasePluginFiles
 
 $state = Get-State

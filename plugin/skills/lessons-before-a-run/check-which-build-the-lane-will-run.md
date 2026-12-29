@@ -19,8 +19,8 @@ Get-FileHash <app exe> -Algorithm SHA256
 
 After the run, compare it with the provenance header's `exe sha256` line. A different hash means the
 result describes another build: say so, rebuild, and run again. A .NET exe is a launcher that a rebuild
-often leaves unchanged, so the `build sha256` line below it, one hash over every file pushed with the
-exe, is the one that tells two builds apart; keep it with the result. A run refused (exit 71) because the
+often leaves unchanged, so the `build sha256` line below it, one hash over the files pushed with the
+exe (for an exe pushed alone, not its `.build.json`), is the one that tells two builds apart; keep it with the result. A run refused (exit 71) because the
 build changed after the header named it met a rebuild that was still running: let it finish, then run
 again. Where the project's fleet wrapper names the application's sources (`-SourceDir`, `-SourceFilter`),
 the fleet refuses (71) a build older than the newest source file before it takes a lane, and names both:

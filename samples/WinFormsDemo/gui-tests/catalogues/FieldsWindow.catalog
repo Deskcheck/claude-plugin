@@ -1,0 +1,8 @@
+# catalogue: FieldsWindow
+# window: 286x184
+# path: open-fields
+# captured-entries: sha256 7302f3a0a5b02ad643f147783828a649
+edtPlain  18,41,240,23  edit
+mskCode  18,74,240,23  edit
+edtFixed  18,107,240,23  edit
+lblEdits  18,140,240,23  text

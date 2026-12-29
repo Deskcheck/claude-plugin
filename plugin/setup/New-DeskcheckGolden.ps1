@@ -35,9 +35,10 @@
                       writing %ProgramData%\Deskcheck\print\out.xps and [print] xps_port with set_default = true
                       in the machine file, so a run of a project with [print] folder makes it the signed-in
                       user's default printer
-    6 quiet-and-base  the machine file's Windows language packs ([fleet.language_packs.<tag>]: a language pack cab and
-                      its LanguageFeatures-Basic cab, each with its SHA-256) copied into the guest and installed with
-                      dism /add-package, a restart, each tag then in MUILanguages (Install-GuiFleetGuestLanguagePack; one
+    6 quiet-and-base  the Windows language pack the group's display language needs (-DisplayLanguage, else its
+                      display_language; the machine file's [fleet.language_packs.<tag>]: a language pack cab and its
+                      LanguageFeatures-Basic cab, each with its SHA-256) copied into the guest and installed with
+                      dism /add-package, a restart, the tag then in MUILanguages (Install-GuiFleetGuestLanguagePack; one
                       the guest has is skipped); quiet-gui-guest.ps1 -Patch; take-golden-base.ps1 -GuestRoot C:\deskcheck;
                       the VM shut down
     7 golden-image    -Replace: the lanes removed (a held lease: setup.lane_busy); an old golden moved to
@@ -58,9 +59,10 @@
   -DisplayLanguage <tag> (with -Group) is the Windows display language of the group's lanes, read as the lanes phase
   reads it: Write records display_language = '<tag>' in the group's table with golden and ip_block, and the golden is
   built again when its record does not list the language (the fleet state's language_pack difference), so step 6
-  installs its pack. Refused on the default group (setup.display_language_default_group), with no
-  [fleet.language_packs.<tag>] table for a language other than en-US (setup.display_language_no_pack), and while the
-  group has finished lanes (with golden-idle) recorded in another language (setup.display_language_differs), in Show too, before any VM step.
+  installs its pack. Without it the group's recorded display_language counts the same way. Refused on the default group
+  (setup.display_language_default_group), when the pack must be installed and has no [fleet.language_packs.<tag>] table
+  (setup.display_language_no_pack; asked or recorded, never en-US), and while the group has finished lanes (with
+  golden-idle) recorded in another language (setup.display_language_differs), in Show too, before any VM step.
 
   A second project: steps 5-7 on the kept build VM. A new build VM (a Windows refresh, -SourceVhd while the build
   VM exists, with -Replace: a VHD other than the recorded one, or any VHD for a build VM with none recorded; or the
@@ -70,9 +72,9 @@
   version asked by this project or a kept one differs from the one the record holds for that engine, or an engine only
   schema-1 projects name is held at another version than the driver's pinned default (rebuild lists them; needs
   source_vhd and -Replace): an installed engine is skipped, so a kept build VM cannot change a version. The same when
-  the fleet state asks a language pack of a kept build VM that step 6 already patched (its quiet-and-base note, or
-  sealed) and whose noted languages lack it: Windows takes a language pack only before its cumulative update (rebuild
-  names it, with no engine). Step 5 places
+  the group's display language needs a pack and the kept build VM's step 6 began to patch it (its patch-started or
+  quiet-and-base note, or sealed) and its noted languages lack it: Windows takes a language pack only before its
+  cumulative update (rebuild names it, with no engine). Step 5 places
   no installer for an engine the build VM's database-engines.json already holds at the asked version, and the driver
   stops before installing anything when an installed engine's record names another version, or none.
   A schema-1 project shares an engine with one that asks an exact version when that is the version it has (its
@@ -94,8 +96,10 @@
   needs: source_vhd (no build VM and no -SourceVhd), database (a project names a database server),
   other_commands (other[].how, shown for the one yes), replace_lanes (lanes exist), replace_build_vm (a refresh).
 
-  -Mode Write -ForUser -ResultPath -LogPath (elevated, Invoke-DeskcheckElevated.ps1 -Phase golden) does them and
-  writes (schema deskcheck.phase-golden/1) {"schema", "golden", "projects", "lanes_removed": [...]}.
+  -Mode Write -AnsiCodePage -ForUser -ResultPath -LogPath (elevated, Invoke-DeskcheckElevated.ps1 -Phase golden) does
+  them and writes (schema deskcheck.phase-golden/1) {"schema", "golden", "projects", "lanes_removed": [...]}.
+  Show reads the project's ANSI code page through its runner; Write never starts the runner and takes the page as
+  -AnsiCodePage, which Invoke-DeskcheckElevated.ps1 reads before the prompt.
 
   Refused: setup.foreign_fleet (a fleet built by hand), setup.no_source_vhd, setup.source_not_vhd (a -SourceVhd
   not named .vhd), setup.source_gpt (its disk is GPT: the lanes are Generation 1, MBR only), setup.lanes_exist
@@ -108,10 +112,10 @@
   details.remedy), setup.lane_busy (before any
   step, and again at step 7), setup.no_deskcheck_source (no clone; in Show too when a step would run),
   setup.no_ip_block (a new lane group and the nine address blocks all taken; details.group),
-  setup.display_language_default_group, setup.display_language_no_pack, setup.display_language_differs
-  (-DisplayLanguage, above), setup.language_pack_invalid
-  (a [fleet.language_packs.<tag>] table it cannot read, or, when step 6 runs, a cab that is not there or not its
-  SHA-256, named; in Show too; details.machine_file), setup.guest_unreachable
+  setup.display_language_default_group, setup.display_language_differs (-DisplayLanguage, above),
+  setup.display_language_no_pack (-DisplayLanguage or the recorded display_language, above), setup.language_pack_invalid
+  (a [fleet.language_packs.<tag>] table it cannot read, or, when step 6 runs, a cab of the needed pack that is
+  not there or not its SHA-256, named; in Show too; details.machine_file), setup.guest_unreachable
   (no PowerShell Direct after 15 minutes; details.log), setup.golden_step_failed (a fleet script or a project
   command failed; details.step, details.log), and the phase contract's setup.not_elevated, setup.other_admin.
 
@@ -138,7 +142,9 @@ param(
     # The lane group whose golden this is; '' is the default group.
     [string]$Group = '',
     # The Windows display language of the group's lanes, a language tag (uk-UA): recorded in its table, its pack installed.
-    [string]$DisplayLanguage = ''
+    [string]$DisplayLanguage = '',
+    # Write: the project's ANSI code page, a number or none, read by Invoke-DeskcheckElevated.ps1 before the prompt.
+    [string]$AnsiCodePage = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -150,6 +156,9 @@ $Steps = @('provision-vm', 'first-boot', 'network', 'prepare-guest', 'project-st
 $VmSteps = @('provision-vm', 'first-boot', 'network', 'prepare-guest')
 # Noted beside the steps from step 1 of a new build VM until step 7 seals it: the VM is made for every recorded project.
 $EveryProjectNote = 'every-project'
+# Step 6's note on the build VM right before the patch: from then on a language pack would go in after the cumulative
+# update, also when the step stops before its own note (Get-LanguagePackChanges).
+$PatchStartedNote = 'patch-started'
 $GuestSetup = 'C:\deskcheck-setup'
 # Every installer is placed in this guest folder and checked there (a url one is downloaded, a file one copied).
 $GuestInstallers = "$GuestSetup\installers"
@@ -362,7 +371,7 @@ function New-GoldenProjectRecord([string]$Root, [string]$GuestEnginesText = '', 
     $record
 }
 
-# Step 7's record of one planned project: -ProjectRoot's page as its runner reads it now; another
+# Step 7's record of one planned project: -ProjectRoot's page as the launcher read it (-AnsiCodePage); another
 # project's page as its record holds it (its runner is never started). Another project whose record has no
 # key (or that has no record) stays without the key: "unknown, with a warning" never becomes "known: none" by a seal,
 # so the warning keeps asking for a golden run from that project, which records its real page.
@@ -385,10 +394,11 @@ function New-SealedProjectRecord([string]$Root, [string]$GuestEnginesText, $Reco
 # would be built for en-US and every run refused afterwards. The machine's facts file may name the pages
 # (ansi_code_pages: {root: code page}) in place of the runner; DESKCHECK_SETUP_RUNNER_EXE names another runner (tests).
 #
-# Only -ProjectRoot (the project this run sets up) is read through its runner with those refusals. Every
+# Only -ProjectRoot (the project this run sets up) is read through its runner with those refusals, in Show. Every
 # other project's page is its golden record's ansi_code_page alone: the golden never depends on another
 # project's live state, so that project's runner is never started (its checkout, built or broken, is not this run's to
-# read or fix). A record that holds the key is believed (null too); a record without the key (one written before the
+# read or fix). -Mode Write is elevated and starts no runner at all: -ProjectRoot's page is its -AnsiCodePage
+# ($GivenPage). A record that holds the key is believed (null too); a record without the key (one written before the
 # key existed, on a golden built for en-US) is none, which is en-US, with one warning on stderr naming the project.
 # Read once per root.
 $script:CodePageMemo = @{}
@@ -400,12 +410,11 @@ function Get-ProjectAnsiCodePage([string]$Root) {
     $thisRoot = Get-Variable -Name ProjectRoot -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if ($thisRoot) { $this = [string]::Equals(([string]$thisRoot).TrimEnd('\'), $key, [StringComparison]::OrdinalIgnoreCase) }
     $page = $null
-    if ($this) {
+    $given = Get-Variable -Name GivenPage -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($this -and $given) { $page = $given.code_page }
+    elseif ($this) {
         $read = Read-ProjectAnsiCodePage $key $facts
-        if ($read.status -ne 'ok') {
-            Exit-Refused "setup.$($read.status)" "the ANSI code page of $key could not be read: $($read.what); $($read.remedy)" ([ordered]@{
-                    project = $key; runner = $read.runner; what = $read.what; remedy = $read.remedy })
-        }
+        if ($read.status -ne 'ok') { Exit-AnsiCodePageUnread $key $read }
         $page = $read.code_page
     }
     else {
@@ -443,7 +452,7 @@ function Get-GoldenCodePages($Plan) {
 # is made, so a project whose code page now needs another system locale than the one the golden holds (the one page
 # the group's records name; none: en-US), or a new project that asks another one, needs a fresh build VM like a
 # version change. The comparison
-# is Compare-GoldenCodePage (held page from all the group's records, this project's page as read now, the others' from
+# is Compare-GoldenCodePage (held page from all the group's records, this project's page as Show read it or -AnsiCodePage gives it, the others' from
 # their records), the fleet state's too. [{kind, engine, recorded, asked, reason}] (engine $null), or @()
 # when the locale stays, or when the pages clash or have no culture (Assert-GoldenVersions refuses those).
 function Get-CodePageChanges {
@@ -457,28 +466,35 @@ function Get-CodePageChanges {
             reason = "the guest's system locale is $recorded and is set only when the build VM is made; $who, which needs $locale" })
 }
 
-# The language pack a kept build VM cannot take: Windows takes a language pack only before its cumulative update, and
-# step 6 installs the packs, then patches the guest. A build VM step 6 already patched (its quiet-and-base note, or one
-# sealed into a golden: no every-project note, as step 7 runs after 6) would get the pack after the update, never
-# patched again; so when the fleet state asks the golden for a pack (its language_pack difference), such a build VM is
-# replaced by a fresh one, as a system locale change does (Get-CodePageChanges). A pack the build VM's notes list (step
-# 6 put it in before the patch; the state asks it until step 7 records the languages) is no change: a run stopped after
-# step 6 resumes. [{kind, engine, recorded, asked, reason}] (engine $null), or @() when no pack is asked or step 6 has
-# not run on the build VM.
-function Get-LanguagePackChanges {
-    $asked = @(@(Get-Property (Get-Property $State 'details') 'differences') |
-            Where-Object { $_ -and [string](Get-Property $_ 'changed') -eq 'language_pack' } | ForEach-Object { [string]$_.asked } | Select-Object -Unique)
-    if (-not $asked.Count) { return @() }
-    $done = @(Get-BuildVmSteps)
-    if ($done -notcontains 'quiet-and-base' -and $done -contains $EveryProjectNote) { return @() }
+# The languages the kept build VM holds: another fact than what the golden's record lists (the fleet state's
+# language.in_golden). They are the ones step 6 noted on it, read from the guest. With none noted (an older
+# setup made it) a sealed build VM holds what its golden's record lists; one made since the last seal is not the one the
+# record describes, so nothing is known of it: @().
+function Get-BuildVmHeldLanguages {
     $noted = @(Get-BuildVmLanguages)
-    $asked = @($asked | Where-Object { $noted -notcontains $_ })
-    if (-not $asked.Count) { return @() }
-    $held = @(Get-StateGoldenLanguages $State) -join ', '
-    @($asked | ForEach-Object {
-            [pscustomobject]@{ kind = 'language_pack'; engine = $null; recorded = $held; asked = $_
-                reason = "the build VM is patched already (step 6 ran on it) and its golden holds $held; the language pack $_ goes in only before the cumulative update, so on a fresh build VM" }
-        })
+    if ($noted.Count) { return $noted }
+    if (@(Get-BuildVmSteps) -contains $EveryProjectNote) { return @() }
+    @(Get-StateGoldenLanguages $State)
+}
+
+# The language pack a kept build VM cannot take: Windows takes a language pack only before its cumulative update, and
+# step 6 installs the needed pack (-Needed: its language, '' for none), then patches the guest. A build VM whose patch
+# has begun (its patch-started or quiet-and-base note, or one sealed into a golden: no every-project note, as step 7 runs after 6)
+# would get the pack after the update; so when it does not hold the needed pack's language it is replaced by a fresh
+# one, as a system locale change does (Get-CodePageChanges). What the build VM itself holds decides, not the golden's
+# record: there may be no golden yet (step 7 failed), or a record of another build VM. One that holds it is no
+# change: a run stopped after step 6 resumes. [{kind, engine, recorded, asked, reason}] (engine $null), or @() when no
+# pack is needed or the patch has not begun.
+function Get-LanguagePackChanges([string]$Needed) {
+    if (-not $Needed) { return @() }
+    $done = @(Get-BuildVmSteps)
+    if ($done -notcontains 'quiet-and-base' -and $done -notcontains $PatchStartedNote -and $done -contains $EveryProjectNote) { return @() }
+    $languages = @(Get-BuildVmHeldLanguages)
+    if ($languages -contains $Needed) { return @() }
+    $held = if ($languages.Count) { $languages -join ', ' } else { 'no language noted' }
+    $holds = if ($languages.Count) { "holds $held" } else { 'has no language noted' }
+    @([pscustomobject]@{ kind = 'language_pack'; engine = $null; recorded = $held; asked = $Needed
+            reason = "the build VM may be patched already (step 6 ran on it, or its patch began) and $holds; the language pack $Needed goes in only before the cumulative update, so on a fresh build VM" })
 }
 
 # A kept project's record as step 7 writes it again: what its record holds, ansi_code_page included; a /1
@@ -624,7 +640,7 @@ function Confirm-GuestInstallers {
 function Get-OtherCommandText([string]$Command, [string[]]$GuestPaths) {
     $paths = @($GuestPaths | Where-Object { $_ })
     if (-not $paths.Count) { return $Command }
-    $list = ($paths | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ', '
+    $list = ($paths | ForEach-Object { ConvertTo-Literal $_ }) -join ', '
     "`$Installers = @($list); `$Installer = `$Installers[0]; $Command"
 }
 
@@ -702,17 +718,18 @@ function Read-BuildVmNotesSource([string]$Notes) {
     }
     $null
 }
-# The identity of a VHD file: its full path (a relative one resolved), length and last write time (UTC, 'o').
+# The identity of a VHD file: its full path (a relative one resolved, a subst drive as the folder behind it), length
+# and last write time (UTC, 'o').
 function Get-VhdIdentity([string]$Path) {
     $f = Get-Item -LiteralPath $Path
-    [pscustomobject]@{ Path = $f.FullName; Length = [long]$f.Length; LastWriteUtc = $f.LastWriteTimeUtc.ToString('o') }
+    [pscustomobject]@{ Path = (Get-RealPath $f.FullName); Length = [long]$f.Length; LastWriteUtc = $f.LastWriteTimeUtc.ToString('o') }
 }
 # The same VHD: the same full path (any letter case), length and last write time. No recorded source is never the same.
 function Test-SameVhd($Recorded, $Identity) {
     if (-not $Recorded -or -not $Identity) { return $false }
     $when = $Recorded.LastWriteUtc
     if ($when -is [datetime]) { $when = $when.ToUniversalTime().ToString('o') }
-    [string]::Equals([string]$Recorded.Path, [string]$Identity.Path, [StringComparison]::OrdinalIgnoreCase) -and
+    [string]::Equals((Get-RealPath ([string]$Recorded.Path)), [string]$Identity.Path, [StringComparison]::OrdinalIgnoreCase) -and
     [long]$Recorded.Length -eq [long]$Identity.Length -and
     [string]::Equals([string]$when, [string]$Identity.LastWriteUtc, [StringComparison]::Ordinal)
 }
@@ -768,10 +785,13 @@ function Get-PinnedVersions {
 
 if ($Mode -notin @('Show', 'Write')) { Exit-Usage "-Mode is Show or Write: '$Mode'" }
 if (-not $ProjectRoot -or -not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) { Exit-Usage "-ProjectRoot is not a folder: '$ProjectRoot'" }
-$ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath.TrimEnd('\')
+# As the elevated phases record it: a subst drive is the folder behind it (Invoke-DeskcheckElevated.ps1).
+$ProjectRoot = (Get-RealPath (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath).TrimEnd('\')
 if ($SourceVhd -and -not (Test-Path -LiteralPath $SourceVhd -PathType Leaf)) { Exit-Usage "-SourceVhd is not a file: $SourceVhd" }
 if ($Mode -eq 'Write') {
     if (-not $ForUser -or -not $ResultPath -or -not $LogPath) { Exit-Usage '-Mode Write needs -ForUser, -ResultPath and -LogPath' }
+    $GivenPage = ConvertFrom-AnsiCodePageArgument $AnsiCodePage
+    if (-not $GivenPage.valid) { Exit-Usage "-Mode Write needs -AnsiCodePage, the project's code page number or none (Invoke-DeskcheckElevated.ps1 passes it): '$AnsiCodePage'" }
     $script:PhaseResultPath = $ResultPath
     Assert-ElevatedAs $ForUser
     Start-Transcript -LiteralPath $LogPath -Append | Out-Null
@@ -782,14 +802,7 @@ if ($SourceVhd -and [IO.Path]::GetExtension($SourceVhd) -ne '.vhd') {
 }
 
 if (-not (Test-GroupName $Group)) { Exit-Usage "not a lane group name: '$Group'" }
-$askedLanguage = ''
-if ($DisplayLanguage) {
-    $askedLanguage = [string](ConvertTo-RegionalFormatName $DisplayLanguage)
-    if (-not $askedLanguage) { Exit-Usage "-DisplayLanguage is a language tag such as uk-UA (a specific culture): '$DisplayLanguage'" }
-    if (-not $Group) {
-        Exit-Refused 'setup.display_language_default_group' 'the default group runs en-US: a display language belongs to a named lane group (/deskcheck:golden -Group <g> -DisplayLanguage <tag>, then /deskcheck:lanes)' ([ordered]@{ asked = $askedLanguage })
-    }
-}
+$askedLanguage = Get-AskedDisplayLanguageOrRefuse $DisplayLanguage $Group
 $Paths = Get-FleetPathsOrRefuse $Group
 if ($Mode -eq 'Write') { Initialize-MachineFolder $Paths $ForUser }
 $Facts = $null
@@ -820,20 +833,19 @@ if ($Group) {
 }
 $stateArgs = @{ ProjectRoot = $ProjectRoot; Group = $Group }
 if ($NewGroup) { $stateArgs.NewGroup = $true }
-# The asked display language is the pack the state asks the golden to hold (the group's table has it only after Write).
+# The state judges the asked display language against the golden (the group's table has it only after Write).
 if ($askedLanguage) { $stateArgs.DisplayLanguage = $askedLanguage }
+# Write is elevated: the state compares the given page and starts no runner.
+if ($Mode -eq 'Write') { $stateArgs.AnsiCodePage = $AnsiCodePage }
 $State = (& (Join-Path $PSScriptRoot 'Get-DeskcheckFleetState.ps1') @stateArgs) | ConvertFrom-Json
 if ($State.fleet -eq 'foreign') {
     Exit-Refused 'setup.foreign_fleet' 'this machine has a fleet this flow did not build (VMs, a [fleet] table or a record, and no golden-projects.json): the setup never changes a hand-built fleet' ([ordered]@{ lanes = @($State.lanes | ForEach-Object { $_.name }) })
 }
-# A lane keeps the display language of its golden-idle: another one while the group has finished lanes
-# (Get-StateFinishedLanes) is refused, as the lanes phase refuses it. None recorded is the golden's own en-US.
-$haveLanes = @(Get-StateFinishedLanes $State)
-$wasLanguage = [string](Get-Property $State 'display_language')
-$heldLanguage = if ($wasLanguage) { $wasLanguage } else { 'en-US' }
-if ($askedLanguage -and $haveLanes.Count -and $askedLanguage -ne $heldLanguage) {
-    Exit-Refused 'setup.display_language_differs' (Get-DisplayLanguageDiffersMessage $wasLanguage $askedLanguage $Group @(Get-StateGoldenLanguages $State)) ([ordered]@{
-            group = $Group; recorded = $(if ($wasLanguage) { $wasLanguage } else { $null }); asked = $askedLanguage; lanes = $haveLanes })
+# A lane keeps the display language of its golden-idle: another one while the group has finished lanes is refused, as the
+# lanes phase refuses it. The fleet state decides (its language object).
+if ($State.language.differs) {
+    Exit-Refused 'setup.display_language_differs' (Get-DisplayLanguageDiffersMessage ([string]$State.display_language) $askedLanguage $Group $State.language.in_golden @(Get-StateGoldenLanguages $State)) ([ordered]@{
+            group = $Group; recorded = $State.display_language; asked = $askedLanguage; lanes = @(Get-StateFinishedLanes $State) })
 }
 
 # The SHA-256 of no bytes: the hash a golden record keeps for a project with no prerequisites.json.
@@ -848,7 +860,7 @@ function Get-RecordedFile {
     else { $null }
     if (-not $text) { return $null }
     if ($null -eq $script:RecordedFileMemo -or -not [string]::Equals($script:RecordedFileMemo.Text, $text, [StringComparison]::Ordinal)) {
-        $script:RecordedFileMemo = @{ Text = $text; Parsed = ($text | ConvertFrom-Json) }
+        $script:RecordedFileMemo = @{ Text = $text; Parsed = (ConvertTo-RealProjectRoots ($text | ConvertFrom-Json)) }
     }
     $script:RecordedFileMemo.Parsed
 }
@@ -1224,7 +1236,7 @@ function Get-RebuildWhy($Changes) {
     $parts = @()
     if ($engines) { $parts += 'an installed database server cannot change version' }
     if ($locale) { $parts += 'the system locale is set only when the build VM is made' }
-    if ($language) { $parts += 'a language pack goes in only before the cumulative update, which step 6 installed on the kept build VM' }
+    if ($language) { $parts += 'a language pack goes in only before the cumulative update, which the kept build VM may have already' }
     $parts -join ', and '
 }
 
@@ -1257,7 +1269,7 @@ function Get-GoldenPlan {
     $fresh = $false
     if ($run.Count -and $build -and -not $halfMade) {
         # The reason is computed even when -SourceVhd already makes the build VM fresh, so Show always says why.
-        $packs = @(Get-LanguagePackChanges)
+        $packs = @(Get-LanguagePackChanges $neededLanguage)
         $rebuild = @(Get-VersionChanges) + @(Get-CodePageChanges) + $packs
         if ($rebuild.Count -and -not $refresh -and (-not $unsealed -or $packs.Count) -and $run -notcontains 'provision-vm') {
             $fresh = $true
@@ -1326,6 +1338,13 @@ function Get-StepText([string]$Name, $Plan) {
     }
 }
 
+# The display language whose Windows language pack this group's golden needs, as the fleet state says ('' for none or
+# en-US). The machine file's packs for other groups' languages stay out: on a kept build VM that step 6 already patched
+# such a pack would go in after the cumulative update. Any table it cannot read refuses here.
+$neededLanguage = [string]$State.language.needs_pack
+try { $allPacks = @(Get-FleetLanguagePacks $machineText) }
+catch { Exit-Refused 'setup.language_pack_invalid' $_.Exception.Message ([ordered]@{ machine_file = $Paths.machine_file }) }
+
 $plan = Get-GoldenPlan
 # A step to run needs the clone's fleet scripts: without one, Show refuses before the administrator prompt.
 $clone = if ($plan.Run.Count) { Find-DeskcheckClone $DeskcheckRoot $ProjectRoot } else { '' }
@@ -1351,21 +1370,24 @@ if ($plan.Run.Count) {
         })
 }
 
-# The machine file's Windows language packs, installed at step 6: a table it cannot read refuses now, and
-# when step 6 runs, a cab that is not there or not its SHA-256 too - in Show before the administrator prompt, in Write
-# before any step.
+# The packs step 6 installs: the needed one, unless the kept build VM holds it; a fresh one holds en-US alone. With no
+# step to run the golden holds the language already (else the fleet state names it as a difference): no table and no
+# cab is needed then.
 $LanguagePacks = @()
-try {
-    $LanguagePacks = @(Get-FleetLanguagePacks $machineText)
-    if ($plan.Run -contains 'quiet-and-base') { Assert-LanguagePackFiles $LanguagePacks }
-}
-catch { Exit-Refused 'setup.language_pack_invalid' $_.Exception.Message ([ordered]@{ machine_file = $Paths.machine_file }) }
-# -DisplayLanguage needs its pack's table (en-US is the golden's own language).
-if ($askedLanguage -and $askedLanguage -ne 'en-US' -and -not @($LanguagePacks | Where-Object { [string]$_.language -eq $askedLanguage }).Count) {
-    Exit-Refused 'setup.display_language_no_pack' ("display language $askedLanguage needs its Windows language pack, and the machine file " +
-        "($($Paths.machine_file)) has no [fleet.language_packs.$askedLanguage] table: add it (pack, pack_sha256, basic_features, " +
-        "basic_features_sha256; the cabs on a local volume the elevated golden phase can see), then this phase again") ([ordered]@{
-            group = $Group; display_language = $askedLanguage; machine_file = $Paths.machine_file })
+if ($neededLanguage -and $plan.Run.Count -and ($plan.Run -contains 'provision-vm' -or @(Get-BuildVmHeldLanguages) -notcontains $neededLanguage)) {
+    $LanguagePacks = @($allPacks | Where-Object { [string]$_.language -eq $neededLanguage })
+    # Asked now or recorded for the group: without its table the build would take hours and the lanes phase refuse it.
+    if (-not $LanguagePacks.Count) {
+        Exit-Refused 'setup.display_language_no_pack' ("display language $neededLanguage needs its Windows language pack, and the machine file " +
+            "($($Paths.machine_file)) has no [fleet.language_packs.$neededLanguage] table: add it (pack, pack_sha256, basic_features, " +
+            "basic_features_sha256; the cabs on a local volume the elevated golden phase can see), then this phase again; " +
+            "or, while the group has no finished lanes, -DisplayLanguage en-US builds it without a pack") ([ordered]@{
+                group = $Group; display_language = $neededLanguage; machine_file = $Paths.machine_file })
+    }
+    # A cab that is not there or not its SHA-256 refuses too: in Show before the administrator prompt, in Write before
+    # any step.
+    try { Assert-LanguagePackFiles $LanguagePacks }
+    catch { Exit-Refused 'setup.language_pack_invalid' $_.Exception.Message ([ordered]@{ machine_file = $Paths.machine_file }) }
 }
 
 if ($Mode -eq 'Show') {
@@ -1793,15 +1815,16 @@ foreach ($step in $Steps) {
             }
             'quiet-and-base' {
                 Start-BuildVm
-                # The language packs first: Windows takes a language pack only before its cumulative update, which the
+                # The needed language pack first: Windows takes a language pack only before its cumulative update, which the
                 # patch below installs. So a pack lands in time only on a build VM step 6 has not patched yet: the plan
                 # makes a fresh build VM when a pack is asked of one it has (Get-LanguagePackChanges). A language the
                 # guest has is skipped; with none, its languages are only read.
                 . (Join-Path $fleetDir 'Import-DeskcheckFleetModule.ps1')
                 Import-DeskcheckFleetModule -Manifest (Join-Path $fleetDir 'Deskcheck.Fleet.psd1')
-                if ($LanguagePacks.Count) { Say "quiet-and-base: the language packs $(@($LanguagePacks | ForEach-Object { $_.language }) -join ', ')" }
+                if ($LanguagePacks.Count) { Say "quiet-and-base: the language pack $(@($LanguagePacks | ForEach-Object { $_.language }) -join ', ')" }
                 $GuestLanguages = @(Install-GuiFleetGuestLanguagePack -VmName $vm -Credential (Get-GuestCredential) -Packs $LanguagePacks)
                 Say "quiet-and-base: the guest's languages: $($GuestLanguages -join ', ')"
+                Add-VmStep $PatchStartedNote -Languages @($GuestLanguages)
                 $quiet = @{ VmName = $vm; CredentialPath = $Paths.credential; Patch = $true; GuestRoot = $Paths.guest_root }
                 # The group's disk_reserve_gb (a machine with one small data drive) in place of the patch's 40 GB.
                 $reserve = Get-FleetDiskReserveGb $Paths.machine_file $Group

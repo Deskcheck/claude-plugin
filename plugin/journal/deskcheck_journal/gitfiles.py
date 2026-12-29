@@ -7,19 +7,30 @@ in its own repository,
 
     git status --porcelain --untracked-files=normal [--ignored] -- :/<dir>/*.jsonl ...
 
-from the files: no process is started, and no path that starts with two separators (shell.remote: a UNC or device
-path) is opened. It reads
+from the files: no process is started, and no path pathgate refuses (another machine, a device, a link) is opened. It reads
 
 - the checkout's `.git` (a folder, or a file naming the git dir; a linked worktree's `commondir`),
-- the repository's config, for core.ignorecase, core.excludesFile, core.worktree and the format extensions only;
-  include.path and includeIf are never followed,
+- the repository's config, for core.ignorecase, core.excludesFile, core.sparseCheckout, core.worktree and the format
+  extensions only; include.path and includeIf are never followed; with extensions.worktreeConfig the checkout's own
+  config.worktree after it, for the same core keys. That file lies in the git dir, beside what is read anyway: who can
+  write it can write the repository's config,
 - the index (versions 2, 3 and 4),
 - HEAD's commit and tree, down to each Journal folder: refs (loose and packed-refs) and objects (loose, and packs
   through their .idx version 2, offset and ref deltas),
 - the ignore rules a candidate file meets, only when a .jsonl file is not in the index: the .gitignore files from the
   checkout's root down to it, the git dir's info/exclude and core.excludesFile (the repository's, else the user's
   global config: $GIT_CONFIG_GLOBAL, else $XDG_CONFIG_HOME/git/config or ~/.config/git/config and ~/.gitconfig;
-  its default ~/.config/git/ignore). The system config is not read.
+  its default ~/.config/git/ignore).
+
+"Nothing changed" is a proof: it is said only when every file and setting git takes for the answer was read and
+understood, git would list nothing, and a rollback writes over no Journal line. Where that is not so the answer is a
+change or Unreadable, also where git would list nothing: a tracked Journal that differs on disk though the index marks it
+assume-unchanged (git status hides it, git reset --hard writes over it), an ignore rule behind a file or a setting that
+was not read (an include, GIT_CONFIG_COUNT), an ignore rule with a `**` right after text (`name**/`) where the versions
+of git read it to different answers, a `.git` inside a Journal folder, a variable that points git at another
+repository or index. Not covered: the system config, which is not read; any other rule another git version reads
+differently; what the lines on a tracked file below leave out; and a rollback to another commit that tracks a Journal
+ignored here, which git writes over (git status does not list an ignored file either).
 
 A repository it cannot read to an answer raises Unreadable, which names why: a sha256 or reftable repository, a split
 or sparse index, an alternates file, replace refs, a missing object, a delta loop, a truncated or corrupt file, a path
@@ -38,7 +49,7 @@ import stat
 import struct
 import zlib
 
-from . import shell  # stdlib only
+from . import ownrepo, pathgate  # stdlib only
 
 MAX_FILE = 256 << 20  # an index, a pack object, a Journal hashed: larger is Unreadable
 MAX_DEPTH = 5000  # delta chain links (git's own pack-objects stops at 4095)
@@ -46,6 +57,16 @@ MAX_FILES = 20000  # files under the Journal folders, on disk or in HEAD's tree
 COMMIT, TREE, BLOB, TAG, OFS_DELTA, REF_DELTA = 1, 2, 3, 4, 6, 7
 TYPES = {b"commit": COMMIT, b"tree": TREE, b"blob": BLOB, b"tag": TAG}
 PER_WORKTREE = ("refs/worktree/", "refs/bisect/", "refs/rewritten/")
+# The repository-format-1 extensions whose effect this reader follows or that change nothing it reads; any other
+# makes it Unreadable.
+KNOWN_EXTENSIONS = ("extensions.objectformat", "extensions.refstorage", "extensions.noop", "extensions.noop-v1",
+                    "extensions.preciousobjects", "extensions.partialclone", "extensions.worktreeconfig")
+
+# The variables that make git take another work tree, index or object folder than the checkout's own.
+REDIRECTS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+             "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+ASSUME_UNCHANGED = 0x8000  # an index entry's flags
+SKIP_WORKTREE, INTENT_TO_ADD = 0x4000, 0x2000  # its extended flags; git refuses an index with any other
 
 
 class Unreadable(Exception):
@@ -54,14 +75,18 @@ class Unreadable(Exception):
 
 def journal_dirty(checkout, dirs, untracked=False, ignored=False):
     """True when git would list a change of a `.jsonl` under one of `dirs` (repo-relative folders, `/`-separated) in
-    the checkout whose root is `checkout`: a staged change, a tracked file changed or deleted on disk, an untracked
-    file not ignored, and with `ignored` an ignored one. `untracked`: only an untracked file counts (what `git clean`
+    the checkout whose root is `checkout`: a staged change, a tracked file changed or deleted on disk (also one whose
+    change an assume-unchanged mark hides from git status), an untracked file not ignored, and with `ignored` an
+    ignored one. `untracked`: only an untracked file counts (what `git clean`
     deletes) - not ignored, or with `ignored` also ignored. Raises Unreadable."""
     try:
+        for name in REDIRECTS:
+            if name in os.environ:
+                raise Unreadable("%s is set, which points git at other files" % name)
         return _Repository(checkout).dirty([_folder(d) for d in dirs if _folder(d)], untracked, ignored)
     except Unreadable:
         raise
-    except (OSError, ValueError, IndexError, KeyError, struct.error, zlib.error, re.error, MemoryError) as exc:
+    except Exception as exc:  # any other error is no answer either, never "nothing changed"
         raise Unreadable("%s while reading it" % type(exc).__name__) from exc
 
 
@@ -69,21 +94,33 @@ def _folder(d):
     return "/".join(p for p in d.replace("\\", "/").split("/") if p and p != ".")
 
 
-def _local(path, what):
-    """`path`, unless it names another machine (Unreadable: it is never opened)."""
-    if shell.remote(str(path)):
-        raise Unreadable("%s names another machine" % what)
-    return path
+def _local(path, what, follow=True):
+    """`path` as pathgate lets it through, else Unreadable (it is never opened): a path on another machine, a device
+    or NT path, or one through a link (a symbolic link, a junction), which may lead to another machine."""
+    try:
+        return pathgate.check(path, follow=follow)
+    except pathgate.Refused:
+        raise Unreadable("%s is not a plain local path (another machine, a device, or a link)" % what) from None
 
 
 def _read(path, what, limit=MAX_FILE):
-    with open(_local(path, what), "rb") as fh:
-        if os.fstat(fh.fileno()).st_size > limit:  # read(limit + 1) would allocate the limit first
-            raise Unreadable("%s is too large" % what)
-        data = fh.read()
-    if len(data) > limit:
-        raise Unreadable("%s is too large" % what)
-    return data
+    try:
+        return pathgate.read_bytes(_local(path, what), limit)
+    except pathgate.TooLarge:
+        raise Unreadable("%s is too large" % what) from None
+
+
+def _exists(path, what):
+    """Whether the path exists; Unreadable for one pathgate refuses (not False: a refused file may well exist)."""
+    return pathgate.exists(_local(path, what))
+
+
+def _isdir(path, what):
+    return pathgate.isdir(_local(path, what))
+
+
+def _listdir(path, what):
+    return pathgate.listdir(_local(path, what))
 
 
 def _text(path, what):
@@ -91,10 +128,14 @@ def _text(path, what):
 
 
 # -- config --------------------------------------------------------------------------------------------------------
+SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:[^"\\\n]|\\[^\n])*)")?\]')
+
+
 def _config(text):
     """{"section.key" or "section.subsection.key": value} of a git config file's text, the last value of a key; section
     and key names in lower case, a subsection as written. include.path and includeIf are only values here: never
-    followed."""
+    followed. A byte-order mark at the start is skipped, as git skips it."""
+    text = text[1:] if text.startswith("\ufeff") else text
     out, section, i, n = {}, None, 0, len(text)
     while i < n:
         c = text[i]
@@ -103,17 +144,12 @@ def _config(text):
         elif c in "#;":
             i = text.find("\n", i) % (n + 1)
         elif c == "[":
-            end = text.find("]", i)
-            if end < 0:
+            m = SECTION.match(text, i)  # a "]" inside the quotes does not end it
+            if not m:
                 raise Unreadable("its config does not parse")
-            head = text[i + 1:end].strip()
-            m = re.match(r'^([\w.-]+)\s+"((?:[^"\\]|\\.)*)"$', head)
-            if m:
-                section = m.group(1).lower() + "." + re.sub(r"\\(.)", r"\1", m.group(2))
-            else:
-                name, _, sub = head.partition(".")
-                section = name.lower() + ("." + sub.lower() if sub else "")
-            i = end + 1
+            section, i = m.group(1).lower(), m.end()
+            if m.group(2) is not None:
+                section += "." + re.sub(r"\\(.)", r"\1", m.group(2))
         else:
             m = re.compile(r"[A-Za-z][\w-]*").match(text, i)
             if not m or section is None:
@@ -174,8 +210,32 @@ def _value(text, i):
     return "".join(out), i
 
 
-def _true(value):
-    return value is not None and value.strip().lower() in ("", "true", "yes", "on", "1")
+def _switch(value, default=False):
+    """A boolean setting: True or False, `default` when it is not set, None when it is not plain - an empty value (git:
+    a key alone is true, `key =` is false, and _config gives "" for both) or a number other than 0 and 1."""
+    if value is None:
+        return default
+    value = value.strip().lower()
+    return True if value in ("true", "yes", "on", "1") else False if value in ("false", "no", "off", "0") else None
+
+
+def _includes(config):
+    return any(k.startswith(("include.", "includeif.")) for k in config)
+
+
+def _first(question, items):
+    """Whether `question` is True for one of `items`. One it cannot answer (Unreadable) does not hide a certain True
+    of a later one; without a certain True it is raised."""
+    doubt = None
+    for item in items:
+        try:
+            if question(item):
+                return True
+        except Unreadable as exc:
+            doubt = doubt or exc
+    if doubt:
+        raise doubt
+    return False
 
 
 def _home():
@@ -195,11 +255,11 @@ def _expand_user(path, what):
         path = os.path.join(home, path[2:])
     elif path.startswith(("~", "%(prefix)")):
         raise Unreadable("%s names a folder it cannot read" % what)
-    return _local(path, what)
+    return path  # pathgate checks it where it is read, once a relative one is joined onto the checkout
 
 
-def _global_config():
-    """The user's global git config, read from each file git reads for it (the later wins)."""
+def _global_configs():
+    """The user's global git config: the values of each file git reads for it, the one that wins first."""
     explicit = os.environ.get("GIT_CONFIG_GLOBAL")
     home, xdg = _home(), os.environ.get("XDG_CONFIG_HOME")
     if explicit is not None:
@@ -208,13 +268,31 @@ def _global_config():
         files = [os.path.join(xdg, "git", "config")] if xdg else \
             ([os.path.join(home, ".config", "git", "config")] if home else [])
         files += [os.path.join(home, ".gitconfig")] if home else []
-    out = {}
-    for path in files:
+    for path in reversed(files):
         try:
-            out.update(_config(_text(path, "the global git config")))
+            yield _config(_text(path, "the global git config"))
         except (FileNotFoundError, NotADirectoryError):
             continue
-    return out
+
+
+def _setting(key, own):
+    """(value, certain) of a setting git takes from every config it reads: `own` = the repository's configs, the one
+    that wins first, then the user's global ones, read only when none of those holds the key. Not certain when a file
+    that wins over the value, or holds it, includes another file, the environment sets config (neither is read), or a
+    global file cannot be read."""
+    certain = os.environ.get("GIT_CONFIG_COUNT", "") in ("", "0") and not os.environ.get("GIT_CONFIG_PARAMETERS")
+
+    def configs():
+        yield from own
+        yield from _global_configs()
+    try:
+        for config in configs():
+            certain = certain and not _includes(config)
+            if key in config:
+                return config[key], certain
+    except Unreadable:
+        certain = False
+    return None, certain
 
 
 def _default_excludes():
@@ -231,11 +309,25 @@ CLASSES = {"alnum": "a-zA-Z0-9", "alpha": "a-zA-Z", "blank": " \\t", "cntrl": "\
            "upper": "A-Z", "xdigit": "0-9a-fA-F"}
 
 
-def wildmatch(pattern, icase=False):
+def _bytes(text):
+    """The UTF-8 bytes of a name or a pattern, one character each: git matches bytes and folds the case of ASCII only."""
+    return text.encode("utf-8", "surrogateescape").decode("latin-1")
+
+
+def _lower(text):
+    """git's fold: ASCII letters alone. `text` is _bytes()'."""
+    return text.encode("latin-1").lower().decode("latin-1")
+
+
+def wildmatch(pattern, icase=False, text_starts=False):
     """git's wildmatch with WM_PATHNAME as a compiled regex: `*`, `?` and a bracket stay inside one folder, `**/`,
-    `/**/` and a trailing `/**` cross folders, a backslash quotes the next character. None for a pattern git never
-    matches (an unclosed bracket, a trailing backslash)."""
+    `/**/` and a trailing `/**` cross folders, a backslash quotes the next character. The text before the first wildcard
+    git compares by itself: in an ignore rule of an older git (2.39.1), and in a `:(glob)` pathspec of every git, a `**`
+    right after it then stands at a start (`text_starts`); in an ignore rule of a newer one (2.56.1) it does not. None for
+    a pattern git never matches (an unclosed bracket, a trailing backslash). Pattern and name are _bytes()'; with `icase`
+    the name comes in _lower(), and as in git a quoted character and one in a bracket are not lowered."""
     out, i, n = [], 0, len(pattern)
+    start = next((k for k, c in enumerate(pattern) if c in "*?[\\"), n)
     while i < n:
         c = pattern[i]
         if c == "\\":
@@ -247,11 +339,13 @@ def wildmatch(pattern, icase=False):
             j = i
             while j < n and pattern[j] == "*":
                 j += 1
-            if j - i >= 2 and (i == 0 or pattern[i - 1] == "/") and (j == n or pattern[j] == "/"):
-                if j == n:
+            at_start = i == 0 or pattern[i - 1] == "/" or text_starts and i == start
+            if j - i >= 2 and at_start and (j == n or pattern[j] == "/" or pattern.startswith("\\/", j)):
+                if j == n or pattern[j] == "\\":  # before a quoted slash git does not try "no folder"
                     out.append(".*")
                 else:
-                    out.append("(?:.*/)?")
+                    if not out or out[-1] != "(?:.*/)?":  # `**/**/` is `**/`: linear
+                        out.append("(?:.*/)?")
                     j += 1
             else:
                 out.append("[^/]*")
@@ -260,21 +354,19 @@ def wildmatch(pattern, icase=False):
             out.append("[^/]")
             i += 1
         elif c == "[":
-            body, i = _bracket(pattern, i)
+            body, i = _bracket(pattern, i, icase)
             if body is None:
                 return None
             out.append(body)
         else:
-            out.append(re.escape(c))
+            out.append(re.escape(_lower(c) if icase else c))
             i += 1
-    try:
-        return re.compile("".join(out), re.DOTALL | (re.IGNORECASE if icase else 0))
-    except re.error:
-        return None
+    return re.compile("".join(out), re.DOTALL)
 
 
-def _bracket(pattern, i):
-    """The regex of the bracket expression at pattern[i] and the index after it; (None, i) when it does not close."""
+def _bracket(pattern, i, icase):
+    """The regex of the bracket expression at pattern[i] and the index after it; (None, i) when it does not close. With
+    `icase` a range and [:upper:] also take the small letter of a capital they hold, a single character does not."""
     j, n, negate, items = i + 1, len(pattern), False, []
     if j < n and pattern[j] in "!^":
         negate, j = True, j + 1
@@ -282,13 +374,17 @@ def _bracket(pattern, i):
     while j < n and (pattern[j] != "]" or first):
         first = False
         if pattern.startswith("[:", j):
-            end = pattern.find(":]", j + 2)
-            cls = CLASSES.get(pattern[j + 2:end]) if end > 0 else None
-            if cls is None:
+            end = pattern.find("]", j + 2)
+            if end < 0:
                 return None, i
-            items.append(cls)
-            j = end + 2
-            continue
+            if end > j + 2 and pattern[end - 1] == ":":
+                cls = CLASSES.get(pattern[j + 2:end - 1])
+                if cls is None:
+                    return None, i
+                items.append(cls + "a-z" if icase and cls == CLASSES["upper"] else cls)
+                j = end + 1
+                continue
+            # no :] before the next ]: a plain [
         ch = pattern[j]
         if ch == "\\" and j + 1 < n:
             j += 1
@@ -298,23 +394,27 @@ def _bracket(pattern, i):
             if hi == "\\" and k + 1 < n:
                 k += 1
                 hi = pattern[k]
-            items.append(re.escape(ch) + "-" + re.escape(hi))
+            items.append(re.escape(ch))  # git meets the first character by itself, also when the range runs backwards
+            if ch <= hi:
+                items.append(re.escape(ch) + "-" + re.escape(hi))
+                if icase:
+                    items += [_lower(c) for c in map(chr, range(ord(ch), ord(hi) + 1)) if "A" <= c <= "Z"]
             j = k + 1
         else:
             items.append(re.escape(ch))
             j += 1
     if j >= n:
         return None, i
-    body = "".join(items)
+    body = "".join(items)  # never empty
     return ("[^/" + body + "]" if negate else "(?!/)[" + body + "]"), j + 1
 
 
 class _Pattern:
-    __slots__ = ("regex", "negate", "dir_only", "anchored")
+    __slots__ = ("regex", "negate", "dir_only", "anchored", "icase")
 
 
-def parse_ignore(text, icase=False):
-    """The patterns of a .gitignore-style file, in order."""
+def parse_ignore(text, icase=False, text_starts=False):
+    """The patterns of a .gitignore-style file, in order; `text_starts`: as wildmatch takes it."""
     out = []
     if text.startswith("\ufeff"):
         text = text[1:]
@@ -337,7 +437,7 @@ def parse_ignore(text, icase=False):
             line = line[1:]
         if not line:
             continue
-        p.regex = wildmatch(line, icase)
+        p.regex, p.icase = wildmatch(_bytes(line), icase, text_starts), icase
         if p.regex is not None:
             out.append(p)
     return out
@@ -346,11 +446,13 @@ def parse_ignore(text, icase=False):
 def _decide(patterns, rel, is_dir):
     """True (ignored) / False (negated) by the last pattern that matches `rel` (relative to the patterns' folder),
     else None."""
-    base = rel.rsplit("/", 1)[-1]
+    rel = _bytes(rel)
+    lower = _lower(rel)
     for p in reversed(patterns):
         if p.dir_only and not is_dir:
             continue
-        if p.regex.fullmatch(rel if p.anchored else base):
+        name = lower if p.icase else rel
+        if p.regex.fullmatch(name if p.anchored else name.rsplit("/", 1)[-1]):
             return not p.negate
     return None
 
@@ -360,51 +462,74 @@ class _Ignores:
     root, then info/exclude, then core.excludesFile; inside each, the last matching pattern wins; a path in an
     ignored folder is ignored."""
 
-    def __init__(self, checkout, common, config, icase):
-        self.checkout, self.icase, self.files = checkout, icase, {}
-        self.exclude = self._patterns(os.path.join(common, "info", "exclude"), "its info/exclude")
-        excludes = config.get("core.excludesfile")
-        if excludes is None:
-            excludes = _global_config().get("core.excludesfile")
-            what = "the global core.excludesFile"
-        else:
-            what = "its core.excludesFile"
+    def __init__(self, checkout, common, configs, icase, hidden, text_starts):
+        """`configs`: the repository's own, the one that wins first; `hidden`: the .gitignore paths (lower case) the index
+        marks skip-worktree, which git reads from the index when they are not on disk; `text_starts`: as wildmatch."""
+        self.checkout, self.icase, self.hidden, self.files = checkout, icase, hidden, {}
+        self.text_starts = text_starts
+        self.exclude = self._linked(os.path.join(common, "info", "exclude"), "its info/exclude")
+        excludes, certain = _setting("core.excludesfile", configs)
+        what = "its core.excludesFile" if any("core.excludesfile" in c for c in configs) else \
+            "the global core.excludesFile"
+        self.user = [], None
         if excludes is None:
             path = _default_excludes()
-            self.user = self._patterns(_local(path, "the global excludes file"), "the global excludes file") \
-                if path else []
+            if path:
+                try:
+                    self.user = self._linked(_local(path, "the global excludes file"), "the global excludes file")
+                except Unreadable as exc:
+                    self.user = [], str(exc)
         elif excludes:
             path = _expand_user(excludes, what)
             path = path if os.path.isabs(path) else os.path.join(checkout, path)
-            self.user = self._patterns(path, what)
-        else:
-            self.user = []
+            self.user = self._linked(path, what)
+        if not certain:
+            self.user = self.user[0], "core.excludesFile may be set where this reader does not look (an included " \
+                "file, the environment, a global config it cannot read)"
 
     def _patterns(self, path, what):
+        """The file's patterns; None when there is an entry that is no regular file, [] when there is none."""
         try:
-            st = os.lstat(_local(path, what))
-            if not stat.S_ISREG(st.st_mode):  # git does not follow a symbolic link to an ignore file
-                return []
-            return parse_ignore(_text(path, what), self.icase)
+            if not stat.S_ISREG(pathgate.lstat(_local(path, what, follow=False)).st_mode):
+                return None
+            return parse_ignore(_text(path, what), self.icase, self.text_starts)
         except (FileNotFoundError, NotADirectoryError):
             return []
 
+    def _linked(self, path, what):
+        """(patterns, why they may not be git's or None) of info/exclude or the user's file: git follows a link there."""
+        patterns = self._patterns(path, what)
+        return (patterns, None) if patterns is not None else ([], "%s is not a regular file" % what)
+
     def _gitignore(self, folder):
+        """The same of a folder's .gitignore, where git follows no link; one the index marks skip-worktree and that is
+        not on disk git reads from the index, this reader does not."""
         if folder not in self.files:
-            path = os.path.join(self.checkout, *folder.split("/"), ".gitignore") if folder else \
-                os.path.join(self.checkout, ".gitignore")
-            self.files[folder] = self._patterns(path, "a .gitignore")
+            rel = folder + "/.gitignore" if folder else ".gitignore"
+            path = os.path.join(self.checkout, *rel.split("/"))
+            patterns, doubt = self._patterns(path, "a .gitignore"), None
+            if not patterns and rel.lower() in self.hidden:
+                doubt = "a .gitignore the index marks skip-worktree is not on disk"
+            self.files[folder] = patterns or [], doubt
         return self.files[folder]
 
-    def _match(self, rel, is_dir):
+    def _sources(self, rel):
         parts = rel.split("/")
         for k in range(len(parts) - 1, -1, -1):
             folder = "/".join(parts[:k])
-            hit = _decide(self._gitignore(folder), rel[len(folder) + 1:] if folder else rel, is_dir)
-            if hit is not None:
-                return hit
-        for patterns in (self.exclude, self.user):
-            hit = _decide(patterns, rel, is_dir)
+            yield self._gitignore(folder), rel[len(folder) + 1:] if folder else rel
+        yield self.exclude, rel
+        yield self.user, rel
+
+    def _match(self, rel, is_dir):
+        """True (ignored) / False (taken back) / None. An "ignored" behind a source that was not read as git reads it is
+        Unreadable; a "not ignored" stands, since it can only make the guard refuse."""
+        doubt = None
+        for (patterns, why), name in self._sources(rel):
+            doubt = doubt or why
+            hit = _decide(patterns, name, is_dir)
+            if hit and doubt:
+                raise Unreadable(doubt)
             if hit is not None:
                 return hit
         return None
@@ -419,7 +544,7 @@ class _Ignores:
 
 # -- the index -----------------------------------------------------------------------------------------------------
 class _Entry:
-    __slots__ = ("path", "mode", "oid", "size", "msec", "mnsec", "stage", "unchanged")
+    __slots__ = ("path", "mode", "oid", "size", "msec", "mnsec", "stage", "unchanged", "skipped")
 
 
 def _varint(data, pos):
@@ -434,14 +559,13 @@ def _varint(data, pos):
     return value, pos
 
 
-def read_index(gitdir):
-    """(entries, the index file's mtime in ns) of the git dir's index; ([], None) when there is none."""
-    path = os.path.join(gitdir, "index")
-    try:
-        data = _read(path, "its index")
-        stamp = os.stat(path).st_mtime_ns
-    except FileNotFoundError:
-        return [], None
+def _walk_index(path, visit, limit=MAX_FILE):
+    """The one reading of an index file: its header, checksum, entries and extensions checked; `visit(data, start,
+    name, flags, extended)` called for each entry in order (`start` its offset in `data`, `name` its raw path bytes).
+    Unreadable for anything it cannot read to an answer: a file that is no index (no `DIRC`), a version other than 2, 3
+    and 4, a truncated or corrupt one, a split or sparse index, one over `limit` bytes. FileNotFoundError when there is
+    none."""
+    data = _read(path, "its index", limit)
     if len(data) < 32 or data[:4] != b"DIRC":
         raise Unreadable("its index is not an index file")
     version, count = struct.unpack(">II", data[4:12])
@@ -451,13 +575,13 @@ def read_index(gitdir):
     trailer = data[end:]
     if trailer != b"\0" * 20 and hashlib.sha1(data[:end]).digest() != trailer:
         raise Unreadable("its index is truncated or corrupt (checksum)")
-    pos, prev, entries = 12, b"", []
+    pos, prev = 12, b""
     for _ in range(count):
         start = pos
         if pos + 62 > end:
             raise Unreadable("its index is truncated")
-        fields = struct.unpack(">10I", data[pos:pos + 40])
-        oid, (flags,) = data[pos + 40:pos + 60], struct.unpack(">H", data[pos + 60:pos + 62])
+        mode = struct.unpack(">I", data[pos + 24:pos + 28])[0]
+        (flags,) = struct.unpack(">H", data[pos + 60:pos + 62])
         pos += 62
         extended = 0
         if flags & 0x4000:
@@ -477,26 +601,90 @@ def read_index(gitdir):
             name, pos = data[pos:nul], start + ((nul - start + 8) & ~7)
         if pos > end:
             raise Unreadable("its index is truncated")
-        prev = name
-        e = _Entry()
-        e.path = name.decode("utf-8", "surrogateescape")
-        e.mode, e.size, e.oid = fields[6], fields[9], oid
-        e.msec, e.mnsec = fields[2], fields[3]
-        e.stage = (flags >> 12) & 3
-        e.unchanged = bool(flags & 0x8000 or extended & 0x4000)  # assume-unchanged, skip-worktree
-        if e.mode & 0o170000 == 0o040000:
+        if extended & ~(SKIP_WORKTREE | INTENT_TO_ADD):
+            raise Unreadable("its index marks an entry with a flag this reader does not know")
+        if mode & 0o170000 == 0o040000:
             raise Unreadable("its index is a sparse index")
-        entries.append(e)
+        prev = name
+        visit(data, start, name, flags, extended)
     while pos + 8 <= end:
         signature, (size,) = data[pos:pos + 4], struct.unpack(">I", data[pos + 4:pos + 8])
         if signature == b"link":
             raise Unreadable("its index is a split index")
         if signature == b"sdir":
             raise Unreadable("its index is a sparse index")
+        if not b"A" <= signature[:1] <= b"Z":  # git too refuses one it does not know, unless it starts with a capital
+            raise Unreadable("its index has an extension this reader does not know")
         pos += 8 + size
     if pos != end:
         raise Unreadable("its index is truncated or corrupt")
+
+
+def read_index(gitdir):
+    """(entries, the index file's mtime in ns) of the git dir's index; ([], None) when there is none (_walk_index,
+    up to MAX_FILE)."""
+    path = ownrepo.index_path(gitdir)
+    entries = []
+
+    def visit(data, start, name, flags, extended):
+        fields = struct.unpack(">10I", data[start:start + 40])
+        e = _Entry()
+        e.path = name.decode("utf-8", "surrogateescape")
+        e.mode, e.size, e.oid = fields[6], fields[9], data[start + 40:start + 60]
+        e.msec, e.mnsec = fields[2], fields[3]
+        e.stage = (flags >> 12) & 3
+        e.unchanged = bool(flags & ASSUME_UNCHANGED)
+        e.skipped = bool(extended & SKIP_WORKTREE)
+        entries.append(e)
+
+    try:
+        _walk_index(path, visit)
+        stamp = pathgate.stat_of(_local(path, "its index")).st_mtime_ns
+    except FileNotFoundError:
+        return [], None
     return entries, stamp
+
+
+MAX_INDEX = 64 << 20  # tracks(): a larger index is not read (unknown)
+
+
+def tracks(checkout, name):
+    """Whether the index of the checkout whose root is `checkout` holds an entry named `name` (repo-relative,
+    `/`-separated), case ignored (a Windows checkout of `Deskcheck.Local.toml` is `deskcheck.local.toml`), in any
+    stage: True, False, or None when it cannot tell. Read from the files alone - the `.git` folder or file (a linked
+    worktree's own index), the common config's repository format and object format, the index - no process is
+    started and nothing is written. No index (a repository with nothing added yet) holds nothing: False. None for
+    anything this reader cannot read to an answer: a sha256 repository, a repository format above 1, what
+    _walk_index cannot read (up to MAX_INDEX), a git dir that is not there, a path pathgate refuses. Lean: only a name
+    that ends like `name` is compared in full; no entry object is made."""
+    try:
+        return _tracks(checkout, name)
+    except (Unreadable, OSError, ValueError, IndexError, KeyError, struct.error, MemoryError):
+        return None
+
+
+def _tracks(checkout, name):
+    _dot, gitdir, common, _folder = ownrepo.git_files(_local(checkout, "the repository"), pathgate.check)
+    if not _isdir(gitdir, "its git dir"):
+        raise Unreadable("its git dir is not there")
+    config = _config(_text(os.path.join(common, "config"), "its config"))
+    if (config.get("core.repositoryformatversion", "0").strip() or "0") not in ("0", "1"):
+        raise Unreadable("its repository format is not 0 or 1")
+    if config.get("extensions.objectformat", "sha1").strip().lower() != "sha1":
+        raise Unreadable("it names objects with another hash")
+    want = name.replace("\\", "/").strip("/").casefold()
+    tail = want.rpartition("/")[2].encode("utf-8").lower()  # a cheap first test on the raw bytes
+    found = []
+
+    def visit(_data, _start, raw, _flags, _extended):
+        if not found and raw.lower().endswith(tail) and raw.decode("utf-8", "surrogateescape").casefold() == want:
+            found.append(True)
+
+    try:
+        _walk_index(ownrepo.index_path(gitdir), visit, MAX_INDEX)
+    except FileNotFoundError:
+        return False
+    return bool(found)
 
 
 # -- objects -------------------------------------------------------------------------------------------------------
@@ -572,13 +760,13 @@ class _Objects:
         if self.packs is None:
             folder = os.path.join(self.dir, "pack")
             try:
-                names = sorted(n for n in os.listdir(folder) if n.endswith(".idx"))
+                names = sorted(n for n in _listdir(folder, "its pack folder") if n.endswith(".idx"))
             except (FileNotFoundError, NotADirectoryError):
                 names = []
             self.packs = []
             for name in names:
                 idx = os.path.join(folder, name)
-                with open(idx, "rb") as fh:
+                with pathgate.open_binary(_local(idx, "a pack index")) as fh:
                     head = fh.read(8 + 1024)
                 if len(head) < 1032 or head[:4] != b"\xfftOc" or struct.unpack(">I", head[4:8])[0] != 2:
                     raise Unreadable("its pack index %s is not version 2" % name)
@@ -593,7 +781,7 @@ class _Objects:
             hi, count = fanout[oid[0]], fanout[255]
             if hi <= lo:
                 continue
-            with open(idx, "rb") as fh:
+            with pathgate.open_binary(_local(idx, "a pack index")) as fh:
                 fh.seek(8 + 1024 + lo * 20)
                 ids = fh.read((hi - lo) * 20)
                 a, b = 0, hi - lo
@@ -619,7 +807,7 @@ class _Objects:
         h = oid.hex()
         path = os.path.join(self.dir, h[:2], h[2:])
         try:
-            fh = open(path, "rb")
+            fh = pathgate.open_binary(_local(path, "an object"))
         except (FileNotFoundError, NotADirectoryError):
             return None
         with fh:
@@ -639,7 +827,7 @@ class _Objects:
 
     def _entry(self, pack, offset):
         """(type, data, base) of the pack entry at `offset`; base ("ofs", offset) or ("ref", id) for a delta."""
-        with open(pack, "rb") as fh:
+        with pathgate.open_binary(_local(pack, "a pack")) as fh:
             fh.seek(offset)
             head = fh.read(64)
             if not head:
@@ -727,37 +915,68 @@ class _Repository:
         version = self.config.get("core.repositoryformatversion", "0").strip() or "0"
         if version not in ("0", "1"):
             raise Unreadable("its repository format is version %s" % version)
+        if version == "1":  # git honours extensions.* only in version 1; one this reader does not know is Unreadable
+            unknown = sorted(k for k in self.config if k.startswith("extensions.") and k not in KNOWN_EXTENSIONS)
+            if unknown:
+                raise Unreadable("it sets %s, which this reader does not follow" % unknown[0])
         objectformat = self.config.get("extensions.objectformat", "sha1").strip().lower()
         if objectformat != "sha1":
             raise Unreadable("it names objects with %s" % objectformat)
         refstorage = self.config.get("extensions.refstorage", "files").strip().lower()
-        if refstorage != "files" or os.path.isdir(os.path.join(self.common, "reftable")):
+        if refstorage != "files" or _isdir(os.path.join(self.common, "reftable"), "its reftable"):
             raise Unreadable("it keeps its refs in a reftable")
+        # git honours extensions.worktreeConfig in a version-0 repository too (one of the extensions it took before
+        # version 1 needed them)
+        own_config = _switch(self.config.get("extensions.worktreeconfig"))
+        if own_config is None:
+            raise Unreadable("its extensions.worktreeconfig is not plainly on or off")
+        self.configs = [self.config]  # the one that wins first
+        if own_config:
+            # git reads no config.worktree when no format version is named
+            if "core.repositoryformatversion" not in self.config:
+                raise Unreadable("it sets extensions.worktreeconfig and names no format version")
+            self.configs.insert(0, self._worktree_config())
+            self.config = {**self.config, **self.configs[0]}
         worktree = self.config.get("core.worktree")
-        if worktree is not None and self.gitdir == self.common:
-            path = os.path.join(self.gitdir, _local(worktree, "its core.worktree"))
-            if os.path.normcase(os.path.normpath(path)) != os.path.normcase(os.path.normpath(self.checkout)):
+        # git takes the format keys and core.worktree from these two files alone, not from one they include;
+        # with the extension on, it takes core.worktree in a linked worktree too, also the common config's
+        if worktree is not None and (self.gitdir == self.common or own_config):
+            path = _local(os.path.normpath(os.path.join(self.gitdir, worktree)), "its core.worktree")
+            if not pathgate.same(path, self.checkout):  # another spelling of the checkout (8.3, case) is the checkout
                 raise Unreadable("its core.worktree names another folder")
-        if os.path.exists(os.path.join(self.common, "objects", "info", "alternates")):
+        if _exists(os.path.join(self.common, "objects", "info", "alternates"), "its alternates file"):
             raise Unreadable("it borrows objects from another repository (objects/info/alternates)")
-        self.icase = _true(self.config.get("core.ignorecase", "false"))
+
+    def _worktree_config(self):
+        """The checkout's own config.worktree, whose values win over the repository's config; {} when its git dir holds no
+        entry of that name (git: nothing set there). Unreadable for one that is there and cannot be read (also a link
+        to nothing), and for one that names the repository's format, which only the common config does."""
+        if not _isdir(self.gitdir, "its git dir"):
+            raise Unreadable("its git dir is not there")
+        path = os.path.join(self.gitdir, "config.worktree")
+        try:
+            pathgate.lstat(_local(path, "its config.worktree", follow=False))
+        except FileNotFoundError:
+            return {}
+        own = _config(_text(path, "its config.worktree"))
+        odd = sorted(k for k in own if k.startswith("extensions.") or k == "core.repositoryformatversion")
+        if odd:
+            raise Unreadable("its config.worktree sets %s" % odd[0])
+        return own
 
     def _dirs(self):
-        """(git dir, common git dir) of the checkout."""
-        dot = os.path.join(self.checkout, ".git")
-        if os.path.isdir(dot):
-            return dot, dot
-        text = _text(dot, "its .git file").strip()
-        if not text.startswith("gitdir:"):
-            raise Unreadable("its .git file names no git dir")
-        gitdir = _local(text[len("gitdir:"):].strip(), "its .git file")
-        gitdir = os.path.normpath(gitdir if os.path.isabs(gitdir) else os.path.join(self.checkout, gitdir))
+        """(git dir, common git dir) of the checkout: ownrepo's one reader of `.git` and `commondir`, each path it
+        reads from them through pathgate.check."""
         try:
-            common = _text(os.path.join(gitdir, "commondir"), "its commondir").strip()
-        except (FileNotFoundError, NotADirectoryError):
-            return gitdir, gitdir
-        common = _local(common, "its commondir")
-        return gitdir, os.path.normpath(common if os.path.isabs(common) else os.path.join(gitdir, common))
+            _dot, gitdir, common, _folder = ownrepo.git_files(self.checkout, pathgate.check)
+        except pathgate.TooLarge:
+            raise Unreadable("its .git file or commondir is too large") from None
+        except pathgate.Refused:
+            raise Unreadable("its .git file or commondir is not a plain local path (another machine, a device, or a "
+                             "link)") from None
+        except ownrepo.NoGitDir as exc:
+            raise Unreadable(str(exc)) from None
+        return gitdir, common
 
     def _packed_refs(self):
         try:
@@ -774,7 +993,7 @@ class _Repository:
     def _head(self):
         """HEAD's commit id, or None on an unborn branch."""
         try:
-            replaced = bool(os.listdir(os.path.join(self.common, "refs", "replace")))
+            replaced = bool(_listdir(os.path.join(self.common, "refs", "replace"), "its replace refs"))
         except (FileNotFoundError, NotADirectoryError):
             replaced = False
         if replaced or any(n.startswith("refs/replace/") for n in self._packed_refs()):
@@ -789,11 +1008,15 @@ class _Repository:
             if not name.startswith("refs/") or ".." in name.split("/") or "\\" in name:
                 raise Unreadable("HEAD names an odd ref")
             base = self.gitdir if name.startswith(PER_WORKTREE) else self.common
+            path = os.path.join(base, *name.split("/"))
             try:
-                value = _text(os.path.join(base, *name.split("/")), "a ref").strip()
+                value = _text(path, "a ref").strip()
                 continue
-            except (FileNotFoundError, NotADirectoryError, IsADirectoryError, PermissionError):
+            except (FileNotFoundError, NotADirectoryError):
                 pass
+            except (IsADirectoryError, PermissionError):
+                if not _isdir(path, "a ref"):  # a folder at the name is no ref; one that is there and denied is
+                    raise Unreadable("a ref cannot be read") from None
             value = self._packed_refs().get(name)
             if value is None:
                 return None  # an unborn branch
@@ -838,37 +1061,47 @@ class _Repository:
         return out
 
     def disk_files(self, dirs):
-        """The .jsonl files under `dirs` on disk, repo-relative; a folder's symbolic link is not followed."""
-        found = set()
+        """(the .jsonl files under `dirs` on disk, repo-relative; the Unreadable of what was left out, or None); a
+        folder's symbolic link is not followed."""
+        found, doubt = set(), None
         for d in dirs:
             todo = [(os.path.join(self.checkout, *d.split("/")), d)]
             while todo:
                 folder, rel = todo.pop()
                 try:
-                    with os.scandir(folder) as it:
-                        items = list(it)
+                    items = pathgate.scandir(_local(folder, "a Journal folder"))
                 except (FileNotFoundError, NotADirectoryError):
+                    continue
+                if ownrepo.is_checkout(folder):
+                    # git lists nothing of a repository nested here, but all of a folder whose .git is none
+                    doubt = Unreadable("a folder under its Journal folder holds a .git")
                     continue
                 for item in items:
                     path = rel + "/" + item.name
-                    if item.is_dir(follow_symlinks=False):
-                        if item.name != ".git":
-                            todo.append((item.path, path))
+                    if stat.S_ISDIR(pathgate.lstat(_local(item.path, "a Journal folder", follow=False)).st_mode):
+                        todo.append((item.path, path))
                     elif item.name.endswith(".jsonl"):
                         found.add(path)
                 if len(found) + len(todo) > MAX_FILES:
                     raise Unreadable("its Journal folder holds too many files")
-        return found
+        return found, doubt
 
     def changed(self, e, stamp):
-        """Whether the tracked file of index entry `e` differs on disk from the index."""
-        if e.unchanged:
-            return False
+        """Whether the tracked file of index entry `e` differs on disk from the index. A flag alone never answers "no":
+        a file that is there is compared."""
         path = os.path.join(self.checkout, *e.path.split("/"))
         try:
-            st = os.lstat(path)
+            st = pathgate.lstat(_local(path, "a Journal", follow=False))
         except (FileNotFoundError, NotADirectoryError):
-            return True
+            return not (e.skipped or e.unchanged)  # left out by a sparse checkout, or hidden: nothing there to lose
+        if not self._differs(e, path, st, stamp):
+            return False
+        if e.skipped and _switch(self.config.get("core.sparsecheckout")) is not True:
+            # git drops the bit of a file that is there only in a sparse checkout, and only since 2.36
+            raise Unreadable("a changed Journal is marked skip-worktree and core.sparseCheckout is not plainly on")
+        return True
+
+    def _differs(self, e, path, st, stamp):
         link = stat.S_ISLNK(st.st_mode)
         if not (link or stat.S_ISREG(st.st_mode)):
             return True
@@ -879,35 +1112,62 @@ class _Repository:
             return False
         if st.st_size > MAX_FILE:
             raise Unreadable("a Journal is too large to hash")
-        data = os.fsencode(os.readlink(path)) if link else _read(path, "a Journal")
+        data = os.fsencode(pathgate.readlink(_local(path, "a Journal", follow=False))) if link else _read(path, "a Journal")
         if _blob_id(data) == e.oid:
             return False
         return not (b"\r\n" in data and _blob_id(data.replace(b"\r\n", b"\n")) == e.oid)
 
     def dirty(self, dirs, untracked, ignored):
+        """journal_dirty's answer. A doubt is raised only at the end: it does not hide a change that is certain."""
+        doubt = None
         prefixes = tuple(d + "/" for d in dirs)
         entries, stamp = read_index(self.gitdir)
-        index = {}
+        index, conflicted = {}, set()
         for e in entries:
             if not (e.path.startswith(prefixes) and e.path.endswith(".jsonl")):
                 continue
             if e.stage:
                 if not untracked:
                     return True  # a conflict
+                conflicted.add(e.path)  # unmerged, not untracked: git clean leaves it
                 continue
             index[e.path] = e
         if not untracked:
             if {p: (e.mode, e.oid) for p, e in index.items()} != self.head_files(dirs):
                 return True
-            if any(self.changed(e, stamp) for e in index.values()):
-                return True
-        candidates = sorted(p for p in self.disk_files(dirs) if p not in index)
-        if not candidates:
-            return False
-        if ignored:
-            return True  # ignored or not, it counts
-        rules = _Ignores(self.checkout, self.common, self.config, self.icase)
-        return any(not rules.ignored(p) for p in candidates)
+            try:
+                if _first(lambda e: self.changed(e, stamp), index.values()):
+                    return True
+            except Unreadable as exc:
+                doubt = exc
+        files, left_out = self.disk_files(dirs)
+        candidates = sorted(p for p in files if p not in index and p not in conflicted)
+        if candidates and (ignored or self._any_listed(candidates, entries)):  # with `ignored`, ignored or not
+            return True
+        if doubt or left_out:
+            raise doubt or left_out
+        return False
+
+    def _any_listed(self, candidates, entries):
+        """Whether git lists one of the untracked files `candidates`: one that no ignore rule hides."""
+        hidden = {e.path.lower() for e in entries if e.skipped and e.path.endswith(".gitignore")}
+        value, certain = _setting("core.ignorecase", self.configs)
+        icase = _switch(value) if certain else None
+        rules = [[_Ignores(self.checkout, self.common, self.configs, case, hidden, text_starts)
+                  for text_starts in (False, True)] for case in ((False, True) if icase is None else (icase,))]
+
+        def ignored(readings, path):
+            answers = {rule.ignored(path) for rule in readings}
+            if len(answers) > 1:
+                raise Unreadable("an ignore rule has a `**` right after text, which versions of git read differently")
+            return answers == {True}
+
+        def listed(path):
+            answers = {ignored(readings, path) for readings in rules}
+            if len(answers) > 1:
+                raise Unreadable("its core.ignorecase is not plainly on or off")
+            return answers == {False}
+        return _first(listed, candidates)
 
 
 def _blob_id(data):

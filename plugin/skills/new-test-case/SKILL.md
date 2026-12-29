@@ -18,8 +18,8 @@ the exit code is the verdict.
 
 ## Steps
 
-1. **Version.** Run `deskcheck --version`; it prints the runner's version. Refuse below 0.1.4, naming
-   both versions (for example: the runner is 0.0.9, this skill needs 0.1.4 or later), and stop. A
+1. **Version.** Run `deskcheck --version`; it prints the runner's version. Refuse below 0.1.5, naming
+   both versions (for example: the runner is 0.0.9, this skill needs 0.1.5 or later), and stop. A
    `deskcheck` that is not on PATH is at the path the project's notes give: `[agent] notes` in
    `deskcheck.toml` names that file.
 2. **The project's notes and folders.** Run `deskcheck config --resolved --json` and read `agent.notes`:
@@ -41,8 +41,9 @@ the exit code is the verdict.
    its control verifies nothing.
 9. **Report** the files written, the last passing run's verdict and provenance as the gate skill reports
    them, the control run of each case (what was altered, its run id and the line that failed) beside the
-   passing run's id, each fix the loop made and why, the pictures read, and that enrolling the suite is the
-   developer's call. Call it the control run in the report, in those words. A case
+   passing run's id, each fix the loop made and why, the pictures read, the ways to stop a long-running
+   action that have no case (question 8), and that enrolling the suite is the developer's call. Call it the
+   control run in the report, in those words. A case
    without a failed control run is reported as "not proven to fail", never as verified. The report says which
    runs were on the desktop; a desktop run and a fleet run are equal: each verdict counts as much.
 
@@ -73,7 +74,7 @@ Test-Path "$env:ProgramData\Deskcheck\fleet-readiness.json"
 
 ## The interview
 
-Ask, in your own words, until you have all seven answers. Do not guess at any of them.
+Ask, in your own words, until you have all eight answers. Do not guess at any of them.
 
 1. **Which form, or forms, does the scenario use?** - the form's id as the application's adapter reports
    it, the name its catalogue file carries (`MainWindow`, `EditDialog` in the samples), never a caption.
@@ -114,6 +115,14 @@ Ask, in your own words, until you have all seven answers. Do not guess at any of
    baseline the screen half (the project's notes may ask for a declaration beside it). The baseline is
    added with `deskcheck approve` once the picture has been read ("Pictures"). Ask at the moment the
    developer reaches for a picture; that is when they know the answer.
+8. **What happens when the user stops a long-running action in the middle?** - ask for every action of the
+   scenario that still works a second or more after the click (an import, a report, a calculation), once for
+   each way out: the user closes the form, and the user cancels (a Cancel button, `Esc`). For each: may the
+   user do it at all, does a message box ask first, what is on the screen after it, and what is in the
+   database or the files - nothing, all of it, or the part done so far? Then ask which of these get a
+   case of their own now (both, one or none); name the rest in the report as not tested. For a case, ask too
+   how long the action takes and what shows that it runs and that it has ended: a status text, a control that
+   is disabled meanwhile, a first row in the table. No action runs that long: nothing to ask.
 
 **What the answers to 3 and 5 become.** Where there is a database, the stored-data assertion is the only
 kind that outlives the run - but an assertion may also read the screen (a form's shape, a multi-step
@@ -123,11 +132,20 @@ first, where there is one, then what on the screen the developer would otherwise
 second answer is usually one or two screen assertions, each replacing a screenshot somebody would have had
 to judge.
 
+**What the answer to 8 becomes.** A case that stops an action in the middle proves two things besides the
+outcome. The action still runs: assert the sign of it directly before the line that stops it, or a case
+whose action had already ended, or never began, can pass too. The action has ended: wait for the sign of it
+before the stored data is read, or a count of 0 holds before a late write. No sign for one of them: a
+`pause` before the stop, or one longer than the whole action before the data is read, and the report says
+which of the two the case does not prove. When closing the form ends the application (its main window), the
+closing line is the case's last action and ends with `exits` (`key MainWindow Alt+F4 exits`): below it only
+`sql` and `file` assertions are legal, and the next case of the suite needs `# fresh-preparation: true`.
+
 **A recording.** If the developer hands over a case written by `deskcheck record <case-path> --attach`
 (against an application they started by hand), read it as source material for the actions only: the exact
 control names and the typed text it caught. A recording is never a source of catalogue entries - the
 recorder takes an action's form from the foreground window, which is unreliable for entries - and never a
-finished file: still ask questions 3 and 4, and still derive the assertions and the suite placement
+finished file: still ask questions 3, 4 and 8, and still derive the assertions and the suite placement
 yourself.
 
 ## First case from setup
@@ -148,6 +166,7 @@ the interview is done, and this skill asks nothing more:
 5. The pictures: `shot first-case-opened` after the opened window's `window` line, as evidence; no `look`.
 6. No `# check:` header: the case replays no handbook check.
 7. Nothing to ask: there is no `look`.
+8. Nothing to ask: the click only opens a window.
 
 **Capturing on the desktop** (no fleet readiness record, and no `where: fleet`): setup has already told the
 developer that the application is driven on this desktop, so this mode captures both forms itself, with the
@@ -202,7 +221,7 @@ refuses, writing nothing, when the adapter does not answer, the form is not on s
 one name, or the display fails the capture's precondition (the refusal names it). With `--attach` nothing
 is prepared, started or closed: the form must be on screen in the state its catalogue declares. A test build
 with an in-app adapter (any adapter but `uia`: Delphi VCL and FMX (`http-loopback`), WinForms, WPF, Win32, Qt,
-Python, Java, Electron) listens only when it was started with `DESKCHECK_ENDPOINT=http://127.0.0.1:8099/` in
+Python, Java) listens only when it was started with `DESKCHECK_ENDPOINT=http://127.0.0.1:8099/` in
 its environment (started without it, it is an ordinary application), so tell the developer to start it that
 way. Wait for the developer to say it ran, then read the file back - do not go on a promise.
 
@@ -278,15 +297,16 @@ documents its offset.
 |---|---|---|
 | `click` | `click <Form> <Control> [@ <dx>,<dy> \| obscured] [once]` | left-clicks the control. `@ dx,dy` is an offset inside the control's own rectangle, never a position measured from the form. `obscured`, in the offset's place - never beside it: a control another control is drawn over (below). A last word `once` (on `click`, `dblclick` and `type`) means the action is never delivered twice: if a dismissed modal may have eaten it, the case fails instead of re-issuing it - write it on anything a second press repeats (a submit, a payment). `interfered`, a conformance marker, also takes the offset's place, and is refused beside `once` |
 | `dblclick` | `dblclick <Form> <Control> [@ <dx>,<dy>] [once]` | as `click`, double-clicked - typically to enter a value in a grid cell, the catalogue holding one rectangle for the whole grid |
-| `type` | `type <Form> <Control> "<text>" [@ <dx>,<dy>] [once]` | always names a control; the text is any UTF-8 text, written as the application shows it, in any script; the text is quoted, so `"once"` is text, never the marker. One exception: `type Dialog FileName "<file>"` is resolved, not typed as written - write the file's bare name, and the run types its absolute path from the folder the case's own tree declares in its `dialog-fixtures` file (`layout.dialogFixtures`, beside the case's folder: a `# dialog-fixtures` header and one folder line, relative to the project root). A name not in that folder ends the case before it acts; a tree with no declaration is refused, naming the file to create - write it with the tree's first such case. A file the case SAVES (a Save dialog) takes the last word `new`: `type Dialog FileName "<name>" new`, a bare name only (no folder part, not blank, no trailing dot or space, no device name such as `CON`), on that line only, never in a sign-in step and with no offset (no `Dialog` line takes one); the run types `<case run folder>\saved-files\<name>`, new and empty for every case of every run, so a second run never meets "already exists". A later plain `type Dialog FileName "<name>"` in the same case reopens it; a line before the `new` line still means a fixture, and a name that is both saved and a fixture is refused - rename one |
-| `key` | `key <Form> <KeyChord>` | a chord on the named form: `Ctrl+N`, `Ctrl+S`, `Alt+F4`. A letter or digit, or `Enter Tab Esc Del Backspace Insert Apps Space Up Down Left Right PageUp PageDown Home End F1`...`F24`, the keypad's `Num0`...`Num9` and `NumDecimal` (the full list: `docs/format-v1.md`), and `Alt`, `Ctrl` or `Shift` alone - a bare modifier is a keystroke of its own (it opens a menu bar that has no accelerators) |
+| `type` | `type <Form> <Control> "<text>" [@ <dx>,<dy>] [once]` | always names a control; the text is any UTF-8 text, written as the application shows it, in any script; the text is quoted, so `"once"` is text, never the marker. One exception: `type Dialog FileName "<file>"` is resolved, not typed as written - write the file's bare name, and the run types its absolute path from the folder the case's own tree declares in its `dialog-fixtures` file (`layout.dialogFixtures`, beside the case's folder: a `# dialog-fixtures` header and one folder line, relative to the project root). A name not in that folder ends the case before it acts; a tree with no declaration is refused, naming the file to create - write it with the tree's first such case. In a step of a catalogue's `# path:` the `dialog-fixtures` file is the one beside the runner's own case folder (`layout.harnessFeature` in the first `cases` glob's wildcards). A file the case SAVES (a Save dialog) takes the last word `new`: `type Dialog FileName "<name>" new`, a bare name only (no folder part, not blank, no trailing dot or space, no device name such as `CON`), on that line only, never in a sign-in step and with no offset (no `Dialog` line takes one); the run types `<case run folder>\saved-files\<name>`, new and empty for every case of every run, so a second run never meets "already exists". A later plain `type Dialog FileName "<name>"` in the same case reopens it; a line before the `new` line still means a fixture, and a name that is both saved and a fixture is refused - rename one |
+| `key` | `key <Form> <KeyChord> [x<n>]` | a chord on the named form: `Ctrl+N`, `Ctrl+S`, `Alt+F4`; `x<n>` presses it `n` times, 2 to 100 (`key Main Down x3`). A letter or digit, or `Enter Tab Esc Del Backspace Insert Apps Space Up Down Left Right PageUp PageDown Home End F1`...`F24`, the keypad's `Num0`...`Num9` and `NumDecimal` (the full list: `docs/format-v1.md`), and `Alt`, `Ctrl` or `Shift` alone - a bare modifier is a keystroke of its own (it opens a menu bar that has no accelerators) |
 | `wheel` | `wheel <Form> <Control> <WheelChord> [@ <dx>,<dy>]` | one mouse-wheel notch with the pointer over the control: `Up` or `Down`, optionally after `Ctrl+`, `Shift+`, `Alt+` (`Ctrl+Up` zooms many forms). Positioned like a click, and the form must own the foreground; no `obscured`, no horizontal wheel |
 | `menu` | `menu <Form> <Item>` | chooses one item of the form's main menu by its component name, never a caption: the run posts the item's own command to the form, so no menu is opened and the focus does not matter. A hidden or disabled item, a submenu header and a popup-menu item fail the case; no catalogue line needed, no offset |
+| `clear` | `clear <Form> <Control>` | empties a field as a user does with the keyboard: clicks into it, goes to the end and presses `Backspace` once per character, then reads the field; one that is not empty (a mask, a read-only field) fails the line. Before a `type` into a field that may hold text. Every character is a key press, so a long memo takes long |
 | `tab` | `tab <Form> <PageControl> <Page>` | brings the named page of a page control up - the way past a tab strip, which no click can select (its pixels answer the form). Both names must be catalogued; the page is usually `hidden` until then. The run tries the tab indices until the application reports the page visible, so a hidden sheet before it does not matter; no offset |
 | `window` | `window <Form> [zoomed] [if-present]` | waits for the form to appear and its rectangle to stop moving, then checks its size against the catalogue. A window of the application that the case already drove, still in front of the form, gets up to 10 s to go; if it stays, the run writes `still covered: ...` and the next step decides (no such wait behind a message box, a common dialog, an allow-listed window, the form's own host when it is embedded, the window that owns the form, a form the case did not drive or another process, nor for `window Dialog` or the sign-in main-window hold). A case that opens a new form, or starts by only looking at one, needs it before acting on it. `zoomed` skips only the size check, for a form that reopens at a stored zoom level; a size the case itself changes later (a `wheel` zoom) is never checked again |
-| `wait` | `wait <Form> [gone]`, `wait <Form>.<control> enabled` | `gone`: waits until no window of the form is on screen (two reads), within 240 s; fails at once when the application ends or a message box or common dialog comes up in front while the form may still show (one up once the wait read the form gone - also when the form closed before the wait began - is left to the next line, so `wait <Form> gone` then `dismiss <box>` works; a form shown again after a gone read fails on the box, and so does a second gone-wait in a row whose form never shows when the first one left it the box; under `uia`, `wpf`, `electron`, `winforms`, `win32`, `qt`, `python`, `java` and the other bindings that read window ids from the live window, any window the project does not catalogue counts as a box); answers an allow-listed window and goes on; any other window in front (the next form, an error window of the application's own class; a form the case drove never counts) is left to the next step's check, so write `window <Next>` before asserting on the next form - at the case's end the next form is judged unless the project catalogues it; after 240 s the failure names a window in front that disables the form; it never re-issues a click a box swallowed, so a box that eats the closing click fails it after 240 s - use it after the action that closes a window only when the application's work returns (a wizard's commit), not `pause`. Without `gone`: the form is already on screen and busy with its own long work (it disables itself): waits until it is enabled and the application answers again, both for 1 s, within 5 minutes - for a measured or slow step, never instead of `window`. A form not on screen, or a window that comes up in front of it, fails at once. `<Form>.<control> enabled`: waits until that catalogued control is enabled for 1 s, within 5 minutes - for a form that shows while it still loads and keeps a control disabled (`type` waits only 5 s for its control; the launch line says the main window is `shown`, not that the application is ready); a read that cannot say waits on; the form gone or a window in front fails at once |
+| `wait` | `wait <Form> [gone]`, `wait <Form>.<control> enabled` | `gone`: waits until no window of the form is on screen (two reads), within 240 s; fails at once when the application ends or a message box or common dialog comes up in front while the form may still show (one up once the wait read the form gone - also when the form closed before the wait began - is left to the next line, so `wait <Form> gone` then `dismiss <box>` works; a form shown again after a gone read fails on the box, and so does a second gone-wait in a row whose form never shows when the first one left it the box; under `uia`, `wpf`, `winforms`, `win32`, `qt`, `python`, `java` and the other bindings that read window ids from the live window, any window the project does not catalogue counts as a box); answers an allow-listed window and goes on; any other window in front (the next form, an error window of the application's own class; a form the case drove never counts) is left to the next step's check, so write `window <Next>` before asserting on the next form - at the case's end the next form is judged unless the project catalogues it; after 240 s the failure names a window in front that disables the form; it never re-issues a click a box swallowed, so a box that eats the closing click fails it after 240 s - use it after the action that closes a window only when the application's work returns (a wizard's commit), not `pause`. Without `gone`: the form is already on screen and busy with its own long work (it disables itself): waits until it is enabled and the application answers again, both for 1 s, within 5 minutes - for a measured or slow step, never instead of `window`. A form not on screen, or a window that comes up in front of it, fails at once. `<Form>.<control> enabled`: waits until that catalogued control is enabled for 1 s, within 5 minutes - for a form that shows while it still loads and keeps a control disabled (`type` waits only 5 s for its control; the launch line says the main window is `shown`, not that the application is ready); a read that cannot say waits on; the form gone or a window in front fails at once |
 | `pause` | `pause <seconds>` | waits that many whole seconds (1-60) and does nothing else - only for an application's own timer that no window or control shows (a search index that updates 10 s after a change); a window, a busy form or a message is waited for with `window`, `wait` or `dismiss`, never with `pause` |
-| `sql` | `sql "<statement>"` | runs one statement in the suite's database mid-case, as another user would (own connection, committed at once) - for a record changed under an open form; guarded like `prepare sql`; an error or more than 30 s (a lock the application holds) fails the case, a refusal while the connection opens or after the statement ends the suite; not in a sign-in step; refused before the run in a project without `[database]`; it cannot expect a failure or read a result - use `assert sql` |
+| `sql` | `sql "<statement>"` | runs one statement in the suite's database mid-case, as another user would (own connection, committed at once) - for a record changed under an open form; guarded like `prepare sql`; an error or more than 30 s (a lock the application holds) fails the case, a refusal while the connection opens or after the statement ends the suite; not in a sign-in step; refused before the run in a project without `[database]`; it cannot expect a failure or read a result - use `assert sql`. A statement over several lines stands between two lines of three quotes (`sql """`, the lines, `"""`), its own quotes written once |
 | `clipboard` | `clipboard "<text>"` | empties the clipboard and puts a known plain text on it, before an action whose clipboard an `assert clipboard` then reads |
 | `run` | `run <name>` | runs a program `[processes.<name>]` declares (a sync tool, a script that resets an outside database) and waits for it; exit 0 within its limit passes, anything else fails the case |
 | `shot` | `shot <Label>` | files a labelled evidence picture at this point; never compared, never a substitute for an outcome assertion |
@@ -295,7 +315,7 @@ documents its offset.
 | `answer` | `answer <MessageName> <role> [if-present]` | `dismiss` for a message offering a choice: confirmed the same way, then the button the case names is pressed - on a box Windows draws (`#32770`) by the button's dialog id, on the application's own message box through its adapter. `<role>` is one of `ok cancel yes no abort retry ignore`, and one the entry offers; anything else is refused before the case acts. Roles, never captions: the same button's caption changes with the Windows display language |
 | `drag` | `drag <Form> <FromControl> [@ <dx>,<dy>] onto <ToControl> [@ <dx>,<dy>]` | presses on the first control and releases on the second, both on the one form. `onto` is required; each end is a named control with an optional offset inside its own rectangle |
 | `drop` | `drop <Form> <Control> "<file>" ["<file>" ...]` | drops files on the control, as from the Windows shell. Bare names only, committed under `<tests>/files/` and resolved there before the case acts; no offset (a drop handler never reads the point) |
-| `include` | `include <StepName>` | splices a step in exactly as written; a step cannot include another step |
+| `include` | `include <StepName>` | splices a step in exactly as written; a step may include another step, but never itself, through other steps either |
 | `assert` | `assert <subject> <target> <op> [<expected>]` | case only - the outcome oracle; a case needs at least one ("Assertions") |
 
 **Every dialog the case causes is planned in the case.** Anything a run meets that the case did not plan,
@@ -375,7 +395,7 @@ a person would otherwise have had to judge.
 
 | Subject | Line | What it asks |
 |---|---|---|
-| `sql` | `assert sql "<single-value query>" == <value>` | the database. `not-null` and `is-null` are legal here and nowhere else; `!=` on every subject but `process`. A cell that holds RTF (a saved rich edit) reads like an .rtf file with `rtf.<selector>` after the query: `assert sql "<query>" rtf.line[2] == "Kyiv"` (`rtf.lines`, `rtf.line[N]`, `rtf.format[N]`, `rtf.align[N]`), so the old and the new control's RTF compare alike |
+| `sql` | `assert sql "<single-value query>" == <value>` | the database. `not-null` and `is-null` are legal here and nowhere else; `!=` on every subject but `process`. A cell that holds RTF (a saved rich edit) reads like an .rtf file with `rtf.<selector>` after the query: `assert sql "<query>" rtf.line[2] == "Kyiv"` (`rtf.lines`, `rtf.line[N]`, `rtf.format[N]`, `rtf.align[N]`), so the old and the new control's RTF compare alike. Over several lines: `assert sql """`, the lines, `""" == <value>` |
 | `clipboard` | `assert clipboard <reading> == <value>` | the session's clipboard when the line runs: `lines` and `line[N]` (its plain text, as a text file's), `text` and `rtf` (`yes`/`no`: is plain text, is RTF on it), `rtf.<selector>` (its RTF as an .rtf file's: `rtf.format[1] == "Courier New 10"`). Put a known text on it first with `clipboard "<text>"`, assert a sign that the action is done before reading it, and read it before an `exits` line (refused after one) |
 | `shape` | `assert shape <Form> == "<letters>"` | one letter per interactive control of the form, in reading order (top, then left) |
 | `shape` | `assert shape <Form>.<kind> == <n>` | how many controls of one kind: `radio check edit memo combo button list grid group` |
@@ -384,7 +404,7 @@ a person would otherwise have had to judge.
 | `content` | `assert content <Form>.<Name>.<selector> == <value>` | what a list, combo, grid, list view, tree or memo shows, as a table: `count` (all rows), `row[2]` (`"Ben \| 102"`, cells joined by ` \| `), `cell[3,Phone]` (column by number or header), `column[Name]` (`"Ada, Ben, Cleo"`), `selected`, `checked` (the ticked rows of a list with check boxes), `matches[beta]` (how many rows have that cell), `header`; and an editor's `cursorLine`, `cursorColumn`, `selectionCount` and `selection[1]` (the text of selection N, the primary is 1). `count`, `matches[T]`, `cursorLine`, `cursorColumn` and `selectionCount` also take `<=`. Quote a header or value holding a space, `,` or `]` |
 | `dialog` | `assert dialog <what> == <value>` | the Windows common dialog in front: `items` (how many it lists), `filter` (the selected file type), `filterCount` (how many types it offers), `title`, `default` (the button Enter fires). `filter` reads the selected row only, so a second "all files" entry is invisible to it; `filterCount` is what states "no all-files fallback" |
 | `message` | `assert message current == <name>`, `assert message current.default == <role>` | which message box is up, by its `messages` entry, or which of its buttons fires on Enter; a box that declares no default answers undecided, never a guess |
-| `inputquery` | `assert inputquery <what> == "<text>"` | the application's input box: `title`, `prompt` or `value` |
+| `inputquery` | `assert inputquery <what> == "<text>"` | the application's input box: `title`, `prompt` or `value`; `value` fails on a box with a masked (password) edit, whose text is never read |
 | `window` | `assert window <Form>.shown == false` | whether the form is open and shown where the assertion stands (after the actions above it): `false` once a dialog has closed |
 | `file` | `assert file <folder>:<mask>:<what> == <value>` | the files of a named folder the project resolves (letters, then digits) that match a mask: `count`, or `names` (sorted, comma-joined); or the contents of the one file the mask names: `lines`, `line[N]`, `csv.<selector>` (the `content` selectors over the file read as CSV, its first record the header), or `rtf.<selector>` on an .rtf file read through the rich edit: `rtf.lines`, `rtf.line[N]`, `rtf.format[N]` (`"Arial 10 + Arial 10 bold"`), `rtf.align[N]` |
 | `process` | `assert process memory <= <MB>` | the application's private memory now (`memory`) or at its peak (`peakmemory`), in whole MB; `==` or `<=` only |
@@ -444,7 +464,7 @@ fragment - and then the entry belongs to one data file, which fails closed and i
 
 If part of the scenario is a fragment another case is likely to reuse (open a dialog, reach a page, sign
 in), write it as a step: a fixed sequence with its data already in it - no argument, no condition, spliced
-in exactly as written. A step carries no assertion and includes no other step. Name it in kebab-case and
+in exactly as written. A step carries no assertion; it may include another step. Name it in kebab-case and
 write it to `<tests>/steps/<name>.step`; a step is also what a catalogue's `# path:` replays:
 
 ```step
@@ -670,7 +690,8 @@ How to run it:
      the one before the repair. With no fix attempt left, report the case as "not proven to fail".
    - **Exit 1 at another line** (an action that no longer finds its control, a step that stops early): the
      control was wrong, not the case. Put the file back and choose another control.
-   - **Exit 70 or 71**: the environment, read as the gate skill reads it; it proves nothing either way.
+   - **Exit 70 or 71**, and 6 or 7: the environment or the wrong build, read as the gate skill reads it; it
+     proves nothing either way.
 4. Put each changed file back and take its hash again: it must equal its hash of step 1. The control never
    stays in a file: where a hash differs, copy that file's copy of step 1 over it and take the hash once more.
 

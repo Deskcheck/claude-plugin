@@ -15,6 +15,8 @@
      "scaling": null|100|125|150 (the group's table: its lanes' display scaling),
      "regional_format": null|"<culture>" (the group's table: its lanes' regional format, canonical name),
      "display_language": null|"<tag>" (the group's table: its lanes' Windows display language, canonical tag),
+     "language": {"asked", "wanted", "needs_pack", "in_golden", "pack_table", "pack_table_error", "differs", "ask"}
+      (the group's display language against its golden, below),
      "rdp_probe": null|true|false (the group's table: its lanes have the desktop-over-RDP probe),
      "hyperv": "enabled"|"disabled"|"restart_pending"|"unavailable", "hyperv_admin": bool,
      "build_vm": null|{"name", "state"}, "golden": null|{"path", "projects": [{"root", "prerequisites_hash"}],
@@ -52,11 +54,21 @@
   another project's, is {changed: "ansi_code_page", recorded: <the held page>, asked} and the project is not in the
   golden (the golden phase then rebuilds or refuses with setup.code_page_clash); a
   runner that cannot be read compares nothing (the golden phase refuses on it). The facts file's ansi_code_pages
-  ({root: n}) and runners_missing ([roots]) stand in for the runners. The Windows language pack the group's display
-  language needs (-DisplayLanguage, the golden phase's; else the group's display_language; none for en-US), named in
-  the machine file ([fleet.language_packs.<tag>]), that golden-projects.json's languages does not list (a golden
-  sealed before it listed them lists none) is {changed: "language_pack", recorded: null, asked: <tag>}, and the
-  project is not in the golden; also for a project the golden does not hold yet.
+  ({root: n}) and runners_missing ([roots]) stand in for the runners.
+  language: the group's Windows display language against its golden, decided here once (Compare-GoldenLanguage); the
+  golden and lanes phases and their skills read it. asked: -DisplayLanguage, null for none. wanted: asked, else the
+  group's display_language; null for none, and always for the default group. needs_pack: wanted, null for en-US.
+  in_golden: no pack is needed, or golden-projects.json's languages lists it (a golden sealed before it listed them
+  holds en-US alone). pack_table: the machine file's [fleet.language_packs.<needs_pack>], "present", "absent" or
+  "unreadable" (pack_table_error says why); null when no pack is needed. differs: the group's finished lanes run
+  another language than the asked one. ask: which skill asks the developer for the language, "golden" (before the
+  group's first build begins) or "lanes"; null when it is asked, recorded, or finished lanes settle it. A golden that
+  lacks the needed language, with a pack table or without, gives the difference {changed: "language_pack",
+  recorded: null, asked: <tag>}, and the project is not in the golden; also for a project the golden does not hold yet.
+  -NoRunner and -AnsiCodePage never start the project's runner (an elevated phase reads this state in its own process,
+  and the runner is a file any unelevated process of the account can replace): -NoRunner compares no code page,
+  -AnsiCodePage <n>|none compares that one; with either the project's pinned lane group is not known, so project_group
+  goes on to -Group.
   fleet: foreign when golden-projects.json does not exist and the build VM, a lane, a [fleet] table in
   deskcheck.local.toml or a record does (a fleet built by hand, of any prefix, which this flow never changes);
   setup when this flow's files or VMs exist; none otherwise. record: the machine's one fleet readiness record as this
@@ -70,6 +82,9 @@
   and lanes go, and that drive's free space in whole GB, rounded down (free_gb; null when it could not be read), and what the lanes step keeps free there (reserve_gb: 40, or the
   group's disk_reserve_gb where Get-DeskcheckFleetCapacity.ps1 uses it). The
   golden skill compares it with what a first build and a first VM need, before the build.
+
+  -DisplayLanguage without -Group is refused, setup.display_language_default_group (exit 1); one that is no specific
+  culture is a usage error.
 
   -Group names a lane group; the fields above are that group's (its build VM DESKCHECK-BUILD-<G>, its lanes
   DESKCHECK-<G>-NN, its golden folder golden\<g>, under the table's storage folder when it sets one; a storage it
@@ -101,9 +116,13 @@ param(
     [string]$Group = '',
     # With -Group: the group is about to be made (Write of the golden phase); skip only the setup.no_group refusal.
     [switch]$NewGroup,
-    # The display language the golden phase is asked for (its -DisplayLanguage, a canonical tag), over the group's
-    # recorded display_language: the language pack the golden must hold.
-    [string]$DisplayLanguage = ''
+    # With -Group: the Windows display language asked for the group's lanes (the golden and lanes phases'
+    # -DisplayLanguage), a language tag such as uk-UA, over the group's recorded display_language.
+    [string]$DisplayLanguage = '',
+    # Do not start the project's runner: its code page is not compared, its pinned lane group not known.
+    [switch]$NoRunner,
+    # The project's ANSI code page as the caller read it, a number or none; the runner is not started.
+    [string]$AnsiCodePage = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,8 +132,12 @@ Set-StrictMode -Version 2.0
 
 if (-not $ProjectRoot) { $ProjectRoot = (Get-Location).ProviderPath }
 if (-not (Test-Path -LiteralPath $ProjectRoot -PathType Container)) { Exit-Usage "-ProjectRoot is not a folder: $ProjectRoot" }
-$ProjectRoot = (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath.TrimEnd('\')
+# As the elevated phases record it: a subst drive is the folder behind it (Invoke-DeskcheckElevated.ps1).
+$ProjectRoot = (Get-RealPath (Resolve-Path -LiteralPath $ProjectRoot).ProviderPath).TrimEnd('\')
 if (-not (Test-GroupName $Group)) { Exit-Usage "not a lane group name: '$Group'" }
+$GivenPage = ConvertFrom-AnsiCodePageArgument $AnsiCodePage
+if ($AnsiCodePage -and -not $GivenPage.valid) { Exit-Usage "-AnsiCodePage is a code page number or none: '$AnsiCodePage'" }
+$askedLanguage = Get-AskedDisplayLanguageOrRefuse $DisplayLanguage $Group
 $Paths = Get-FleetPathsOrRefuse $Group
 
 # Hyper-V from what an unelevated account can read: the vmms service, the Microsoft-Hyper-V optional feature's
@@ -258,10 +281,13 @@ $facts = if ($env:DESKCHECK_SETUP_FLEET_FACTS) {
 else { Get-MachineFacts }
 
 # The project's runner read once (its code page and its pinned lane group): a second question asks no runner again.
+# With -AnsiCodePage or -NoRunner it is never started; status not_read is no answer, like a runner that cannot be read.
 $script:ConfigRead = $null
 function Get-ProjectConfigRead {
     if ($null -eq $script:ConfigRead) {
-        $script:ConfigRead = Read-ProjectAnsiCodePage $ProjectRoot $(if ($env:DESKCHECK_SETUP_FLEET_FACTS) { $facts } else { $null })
+        if ($GivenPage.valid) { $script:ConfigRead = [pscustomobject]@{ status = 'ok'; code_page = $GivenPage.code_page; fleet_group = '' } }
+        elseif ($NoRunner) { $script:ConfigRead = [pscustomobject]@{ status = 'not_read'; code_page = $null; fleet_group = '' } }
+        else { $script:ConfigRead = Read-ProjectAnsiCodePage $ProjectRoot $(if ($env:DESKCHECK_SETUP_FLEET_FACTS) { $facts } else { $null }) }
     }
     $script:ConfigRead
 }
@@ -293,7 +319,7 @@ $projectsJson = Get-Property $facts 'golden_projects_json'
 $projects = @()
 $recorded = @()
 if ($projectsJson) {
-    $parsed = $projectsJson | ConvertFrom-Json
+    $parsed = ConvertTo-RealProjectRoots ($projectsJson | ConvertFrom-Json)
     $recorded = @(Get-Property $parsed 'projects' | Where-Object { $null -ne $_ })
     $projects = @($recorded | ForEach-Object { [ordered]@{ root = [string]$_.root; prerequisites_hash = [string]$_.prerequisites_hash } })
 }
@@ -301,6 +327,9 @@ $golden = $null
 $goldenLanguages = @()
 if ($projectsJson) { $goldenLanguages = @(Get-Property $parsed 'languages' | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
 if (Get-Property $facts 'golden_exists') { $golden = [ordered]@{ path = $Paths.golden; projects = $projects; languages = $goldenLanguages } }
+# A build has begun when the build VM or a golden is there; an unfinished lane is cloned again from scratch.
+$finishedLanes = @(Get-StateFinishedLanes ([ordered]@{ lanes = $lanes }))
+$language = Compare-GoldenLanguage $Group $askedLanguage ([string]$tableLanguage) ([bool]$golden) $goldenLanguages $machineText $finishedLanes.Count ([bool]$buildVm)
 $hash = Get-PrerequisitesHash $ProjectRoot
 $inGolden = $false
 $differences = @()
@@ -443,26 +472,11 @@ if ($golden) {
             }
         }
     }
-    # The Windows language packs the machine file names ([fleet.language_packs.<tag>]) go into every golden
-    # of this machine, but only the one this group's display language needs (-DisplayLanguage, the golden phase's,
-    # else the group's display_language; none for none or en-US) is asked of its golden. That pack, when its record does not list it (languages: the guest's languages when it
-    # was sealed; a golden sealed before the record held them lists none), needs the golden again, named
-    # {"changed": "language_pack", "recorded": null, "asked": "<tag>"}. A table the golden phase refuses is no
-    # difference here: that phase names it. Also for a project the golden does not hold yet: the golden phase then
-    # knows the kept build VM must take the pack (a fresh one when step 6 patched it already).
-    $askedLanguage = if ($DisplayLanguage) { $DisplayLanguage } else { [string]$tableLanguage }
-    $neededLanguage = if ($askedLanguage -and $askedLanguage -ine 'en-US') { $askedLanguage } else { '' }
-    if ($neededLanguage) {
-        $packs = @()
-        try { $packs = @(Get-FleetLanguagePacks $machineText) } catch { $packs = @() }
-        $heldLanguages = $goldenLanguages
-        foreach ($pack in @($packs | Where-Object { [string]$_.language -ieq $neededLanguage })) {
-            $tag = [string]$pack.language
-            if (-not @($heldLanguages | Where-Object { $_ -ieq $tag }).Count) {
-                $differences += [ordered]@{ changed = 'language_pack'; recorded = $null; asked = $tag }
-                $inGolden = $false
-            }
-        }
+    # The needed language is not in the golden: it is built again, with a pack table or without one (the golden phase
+    # then asks for the table). Also for a project the golden does not hold yet.
+    if (-not $language.in_golden) {
+        $differences += [ordered]@{ changed = 'language_pack'; recorded = $null; asked = $language.needs_pack }
+        $inGolden = $false
     }
     if ($inGolden -and $mine.Count) {
         $file = Read-AppPrerequisites $ProjectRoot
@@ -488,7 +502,7 @@ if ($projectsJson) { $records[$Group] = $projectsJson }
 $order = @($records.Keys | Sort-Object -Property @{ Expression = { $_ -ne '' } }, @{ Expression = { $groupNames.IndexOf($_) } })
 $listing = @()
 foreach ($name in $order) {
-    try { $listed = @(Get-Property ($records[$name] | ConvertFrom-Json) 'projects' | Where-Object { $null -ne $_ }) } catch { continue }
+    try { $listed = @(Get-Property (ConvertTo-RealProjectRoots ($records[$name] | ConvertFrom-Json)) 'projects' | Where-Object { $null -ne $_ }) } catch { continue }
     if (@($listed | Where-Object { ([string]$_.root).TrimEnd('\') -eq $ProjectRoot }).Count) { $listing += $name }
 }
 if ($listing.Count -eq 1) { $projectGroup = $listing[0] }
@@ -562,6 +576,7 @@ $out = [ordered]@{
     scaling                = $scaling
     regional_format        = $regionalFormat
     display_language       = $tableLanguage
+    language               = $language
     rdp_probe              = $rdpProbe
     hyperv                 = $hyperv
     hyperv_admin           = $hypervAdmin

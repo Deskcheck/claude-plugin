@@ -24,7 +24,8 @@ Each row of the tables below reads `kind | name | why`. The `kind` is `request` 
 | request | `runner_version` | The version of Deskcheck that made the check, to see which versions are in use. |
 | request | `automation` | Whether the licensee marked this machine as an automation machine (a CI agent or a virtual machine) or a person's machine. |
 | request | `counters` | The run counters below, as numbers for the time since the last accepted check. |
-| request | `command` | The command the licensee started: one of `run`, `record`, `catalogue`, `check`, `locate`, `conformance` or `license`. On an automation machine the runner also sends `license` by itself at the end of each of those commands that it let run and that counted something, to deliver that command's counters; `license` is never counted as a run. |
+| request | `command` | The command the licensee started: one of `run`, `record`, `catalogue`, `check`, `locate`, `conformance`, `license` or `update`. On an automation machine the runner also sends `license` by itself at the end of each of those commands that it let run and that counted something, to deliver that command's counters; `license` is never counted as a run. `update` is sent when you switch to another version, and at most once a day when a Claude Code session starts in a project that uses Deskcheck, to learn of a newer version; it is never counted as a run. |
+| request | `version_pin` | The Deskcheck version you pinned for the project or the machine, when you pinned one, so the service can offer that version and see which machines stay on it on purpose. |
 | request | `execution_id` | A random number the runner makes for each start, so the service counts a start that was checked twice once; it names no person and no machine. |
 
 ## The run counters
@@ -49,7 +50,7 @@ machine sends them with its next check.
 | counter | `adapter.uia` | Allowed starts of the verbs above in a project whose adapter is UI Automation. Hints at the application toolkit; a number, never a name. |
 | counter | `adapter.http-loopback` | The same for the HTTP loopback adapter. |
 | counter | `adapter.wpf` | The same for the WPF adapter. |
-| counter | `adapter.electron` | The same for the Electron adapter. |
+| counter | `adapter.electron` | Reserved: the Electron adapter was removed in 0.1.5, so a runner from 0.1.5 on never counts it; the name stays in the contract. |
 | counter | `adapter.winforms` | The same for the Windows Forms adapter. |
 | counter | `adapter.win32` | The same for the Win32 adapter. |
 | counter | `adapter.qt` | The same for the Qt adapter. |
@@ -63,6 +64,9 @@ under the license and adds the counters to the day of the check; the runner then
 Besides what the check sends, it records **the network address the check came from** (`last_address`) and **the time
 of the check** (`last_check_at`, and `first_check_at` for the first one).
 
+Past the number of new machines a license may add in one UTC day (5, 20 or 50, by its kind), a new machine gets the
+same answer and nothing is recorded, unless the start counts toward the monthly quota.
+
 | kind | name | why |
 |---|---|---|
 | recorded | `machine.license_id` | Which license the machine runs under. |
@@ -73,6 +77,7 @@ of the check** (`last_check_at`, and `first_check_at` for the first one).
 | recorded | `machine.last_address` | The network address of the last check, to see where a license runs and to help in a case of misuse. |
 | recorded | `machine.first_check_at` | The time of the machine's first check. |
 | recorded | `machine.last_check_at` | The time of the machine's last check. |
+| recorded | `machine.version_pin` | The version pin of the last check, when it carried one. |
 | recorded | `run_count.machine_id` | Which machine the counters belong to. |
 | recorded | `run_count.day` | The UTC day the counters were added to. |
 | recorded | `run_count.name` | The counter's name. |
@@ -96,7 +101,7 @@ of the check** (`last_check_at`, and `first_check_at` for the first one).
 | recorded | `monthly_total.warning_threshold` | The warning number in force at the last counted start of the month. |
 | recorded | `monthly_total.refusal_limit` | The limit in force at the last counted start of the month. |
 | recorded | `monthly_total.updated_at` | The time of the last counted start of the month. |
-| recorded | `counted_check.execution_id` | The random number of a check the service answered with a license that is not valid (ended, revoked or with a replaced key), kept so the run counters of a check asked twice are added once; it names no person. |
+| recorded | `counted_check.execution_id` | The random number of a check the service answered with a license that is not valid (ended, revoked or with a replaced key), kept so the run counters of a check asked twice are added once; only a machine's last such check is kept. It names no person. |
 | recorded | `counted_check.machine_id` | Which machine made that check; only a repeat from the same machine is left uncounted. |
 | recorded | `counted_check.checked_at` | The time of that check; the repeat window of 10 minutes starts here. |
 

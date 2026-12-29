@@ -14,8 +14,9 @@ Whether the runner notices the box depends on where the assertions stand and on 
 - Assertions written between two actions: nothing looks before them, so they read the form under the box. The
   look before the next action then judges the box (a `dismiss` or an `answer` takes no look: it answers the box
   itself).
-- Assertions after the last action: one look is taken before them, unless one of them reads a `message` or an
-  `inputquery`. The look judges a box that is up by then. Unless the box is allow-listed (below), a VCL
+- Assertions after the last action: the run looks at what stands in front before them, unless one of them reads a
+  `message` or an `inputquery`. With nothing in front, it waits for the application's main thread to answer and
+  looks once more (format v1, `interruptions`; a run that cannot confirm the application's controls does not wait). A box up by then is judged. Unless it is allow-listed (below), a VCL
   `TMessageForm` fails the case there, and a Windows message box (`#32770`) is set aside: it is not judged, it
   stays in front, and the assertions read the form under it. `Application.MessageBox` is one, and so are
   `ShowMessage` and `MessageDlg` on Vista and later, which Delphi shows as a task dialog. They are a

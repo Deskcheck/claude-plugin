@@ -16,8 +16,8 @@ follow: `<seconds>` is `1` unless the presenter names another (0.1 to 10); for n
 
 ## Steps
 
-1. **Version.** Run `deskcheck --version`. Refuse below 0.1.4, naming both versions (for example: the runner
-   is 0.0.9, this skill needs 0.1.4 or later), and stop. A `deskcheck` that is not on PATH is at the path the
+1. **Version.** Run `deskcheck --version`. Refuse below 0.1.5, naming both versions (for example: the runner
+   is 0.0.9, this skill needs 0.1.5 or later), and stop. A `deskcheck` that is not on PATH is at the path the
    project's notes give (`[agent] notes` in `deskcheck.toml` names that file); with no notes but a fleet
    wrapper `run-fleet.ps1` beside `deskcheck.toml`, it is the Release `deskcheck.exe` the fleet pushes,
    under the wrapper's `-RunnerBin` default taken from the repository root (that folder holds Debug builds

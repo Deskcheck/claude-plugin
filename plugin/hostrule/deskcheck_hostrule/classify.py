@@ -16,22 +16,29 @@ import os
 import re
 from collections import namedtuple
 
+from . import CACHE_FOLDER, SPARE_FOLDER, STATE_FOLDER as STATE_NAME
+
 RUNNER_VERBS = ("run", "record", "catalogue", "check", "locate", "conformance")
 APP_START = "app-start"
 UIA_DUMP = "uia-dump"
 READINESS_RECORD = "readiness-record"
 PLUGIN_ENABLEMENT = "plugin-enablement"
+HOSTRULE_STATE = "hostrule-state"  # the host rule's session state, which holds the exception markers
 EXEMPT = "exempt"
 NONE = "none"
 GUI_KINDS = RUNNER_VERBS + (APP_START, UIA_DUMP)
-PROTECTED_KINDS = (READINESS_RECORD, PLUGIN_ENABLEMENT)
+PROTECTED_KINDS = (READINESS_RECORD, PLUGIN_ENABLEMENT, HOSTRULE_STATE)
+# The kinds whose allowed ask is a host exception: the hook writes its marker and the PostToolUse takes it.
+# The question is one Event, its use another.
+# The rule's own state is not one: its ask records nothing.
+EXCEPTION_KINDS = GUI_KINDS + (READINESS_RECORD, PLUGIN_ENABLEMENT)
 
 SHELL_TOOLS = ("Bash", "PowerShell", "Monitor")  # Monitor runs its command in the Bash tool's shell
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 # Every program the Journal guard reads as a writer, copier, mover, deleter, rollback or chain (fastpath.py's
 # GUARD_PROGRAMS: a test keeps the two equal; this package never imports the Journal's).
 GUARD_PROGRAMS = frozenset((
-    "tee", "out-file", "set-content", "sc", "add-content", "ac", "clear-content", "clc",
+    "tee", "tee-object", "out-file", "set-content", "sc", "add-content", "ac", "clear-content", "clc",
     "new-item", "ni", "truncate", "sed", "awk", "perl", "dd", "install", "ln",
     "cp", "copy", "copy-item", "cpi", "xcopy", "robocopy", "mv", "move", "move-item", "mi",
     "ren", "rename", "rename-item", "rni", "rm", "del", "erase", "rd", "rmdir", "remove-item",
@@ -97,7 +104,7 @@ FLEET_COMMANDS = frozenset(n.lower() for n in (
     "Select-GuiFleetVm", "Select-GuiFleetProjectTrees", "Request-GuiFleetClaim", "Wait-GuiFleetClaim", "Invoke-GuiFleetStrandedRecovery",
     "Test-GuiFleetVmOff", "Set-GuiFleetLastUsed", "Get-GuiFleetLastUsed", "Update-GuiFleetLease",
     "Start-GuiFleetLeaseHeartbeat", "Stop-GuiFleetLeaseHeartbeat", "Remove-GuiFleetLease", "Get-GuiFleetBuildHash", "Get-GuiFleetProvenance",
-    "Read-GuiFleetRunOutcome", "Get-GuiFleetLaneLicenseEnvironment", "Get-GuiFleetHostLicenseKey", "Format-GuiFleetLaneEnvironmentLine", "Get-GuiFleetPushPlan", "Get-GuiFleetProcessOverride", "Test-GuiFleetCrashLogPath", "Get-GuiFleetArtifactLayout", "Find-GuiFleetArtifactTrees",
+    "Read-GuiFleetRunOutcome", "Read-GuiFleetMachineFile", "Get-GuiFleetLaneNameEnvironment", "Get-GuiFleetLaneLicenseEnvironment", "Get-GuiFleetHostLicenseKey", "Format-GuiFleetLaneEnvironmentLine", "Get-GuiFleetPushPlan", "Get-GuiFleetProcessArgumentRefusal", "Get-GuiFleetProcessOverride", "Test-GuiFleetCrashLogPath", "Get-GuiFleetArtifactLayout", "Find-GuiFleetArtifactTrees",
     "Get-GuiFleetMirrorTargets", "Get-GuiFleetGuestPath", "Expand-GuiFleetPushItem",
     "New-GuiFleetPushArchive",
     "Expand-GuiFleetPushArchive", "Invoke-GuiFleetGuestSetup",
@@ -109,18 +116,20 @@ FLEET_COMMANDS = frozenset(n.lower() for n in (
     "Save-GuiFleetVmScreen", "ConvertTo-GuiFleetRunnerArgv", "Format-GuiFleetRunnerArguments",
     "ConvertTo-GuiFleetCommandLine", "New-GuiFleetRunnerShimText", "Resolve-GuiFleetCredential",
     "New-GuiFleetGuestTaskArgument", "Get-GuiFleetRunnerExe", "Get-GuiFleetRunnerIdentity",
-    "Compare-GuiFleetRunnerIdentity", "Join-GuiFleetGuestPath", "Get-GuiFleetModuleBuild", "New-GuiFleetGoldenRecord",
+    "Compare-GuiFleetRunnerIdentity", "Join-GuiFleetGuestPath", "Test-GuiFleetCatalogueVerb", "Get-GuiFleetModuleBuild",
+    "New-GuiFleetGoldenRecord",
     "Get-GuiFleetMissingDotnetFramework",
     "Get-GuiFleetProjectGuiUser", "Test-GuiFleetGuestUserAdministrator",
     "Write-GuiFleetGoldenRecord", "Assert-GuiFleetGoldenQuiesced", "Get-GuiFleetGoldenProvenance",
-    "Test-GuiFleetVmMerging", "Assert-GuiFleetLaneNotHeld",
+    "Test-GuiFleetVmMerging", "Assert-GuiFleetLaneNotHeld", "Assert-GuiFleetHostPath",
     "Get-GuiFleetOtherAppBuilds", "Get-GuiFleetSealProcessNames",
     "Format-GuiFleetGoldenLine", "ConvertTo-GuiFleetProvenanceJson", "Add-GuiFleetServiceAce",
+    "ConvertTo-GuiFleetPrintableLog",
     "Get-GuiFleetCheckpointRecord", "Format-GuiFleetCheckpointLine",
     "New-GuiFleetDatabaseEnginesRecord", "Read-GuiFleetDatabaseEnginesRecord", "Merge-GuiFleetShardExitCodes",
     "Get-GuiFleetEngineFamilies", "Resolve-GuiFleetEngineInstall", "New-GuiFleetDatabaseMachineFile",
     "Assert-GuiFleetDatabaseLogin",
-    "Assert-GuiFleetAdminPassword", "Get-GuiFleetMariaDbProvisionSql", "Get-GuiFleetPostgreSqlProvisionSql", "Get-GuiFleetNewestSource",
+    "Assert-GuiFleetAdminPassword", "Get-GuiFleetMariaDbProvisionSql", "Get-GuiFleetPostgreSqlProvisionSql", "Get-GuiFleetNewestSource", "Get-GuiFleetNewestBuildFile",
     "Grant-GuiFleetGuestRootModify", "Get-GuiFleetFixtureBackupListing", "Get-GuiFleetFixtureBackupPush",
     "Get-GuiFleetGuestSeedPaths", "Find-GuiFleetCrashLogs", "Invoke-DeskcheckHostRunner", "Get-GuiFleetMessagesPath",
     "Add-GuiFleetProvenanceLine", "Invoke-GuiFleetHyperVProbe", "New-GuiFleetHyperVProbeTaskArgument",
@@ -143,6 +152,7 @@ FLEET_COMMANDS = frozenset(n.lower() for n in (
     "Publish-GuiFleetCatalogueFile", "Format-GuiFleetSeedLine", "Copy-GuiFleetGuestFileHome",
     "Clear-GuiFleetSqlBackupNames",
     "Get-GuiFleetPushEntries", "Read-GuiFleetHashCache", "Save-GuiFleetHashCache", "Get-GuiFleetHostFileHash",
+    "Get-GuiFleetListingSourceKeys", "Get-GuiFleetChangedListingSource",
     "Get-GuiFleetPushDelta", "Format-GuiFleetPushLine", "Get-GuiFleetGuestPushState", "Update-GuiFleetPushManifest",
     "Add-GuiFleetGoldenSeal", "Repair-GuiFleetCheckpointName", "Get-GuiFleetCheckpointNames", "Find-GuiFleetCheckpoint", "Wait-GuiFleetCheckpointVisible", "Test-GuiFleetHostNonInteractive", "Get-GuiFleetHyperVFaultReport", "Save-GuiFleetCheckpoint",
 ))
@@ -448,46 +458,9 @@ def inner_command(words, segment):
     return None
 
 
-def remote(path):
-    """True for a path that starts with two separators: a UNC or device path. The rule runs before the permission
-    decision and never opens one: that would contact another machine, which may be sent the developer's credentials.
-    The same rule as deskcheck_journal.shell.remote (a test keeps the two equal; this package never imports the
-    Journal's)."""
-    return bool(re.match(r"^[\\/]{2}", path or ""))
-
-
-def read_script(path):
-    """A script's text for the classifier: UTF-8 (a byte-order mark tolerated, a stray byte replaced), or None when it
-    cannot be read, is remote, is no file, or is over SCRIPT_LIMIT bytes."""
-    if remote(path):
-        return None
-    try:
-        with open(path, "rb") as f:
-            data = f.read(SCRIPT_LIMIT + 1)
-    except OSError:
-        return None
-    if len(data) > SCRIPT_LIMIT:
-        return None
-    return data.decode("utf-8-sig", "replace")
-
-
-def project_name(path):
-    """The name of what `dotnet run --project <path>` builds, lower case: the project file's <AssemblyName>, else its
-    file name without the extension. `path` is a project file or a folder that holds exactly one (as dotnet run
-    requires); None when there is none, it is remote or it cannot be read."""
-    if remote(path):
-        return None
-    try:
-        if os.path.isdir(path):
-            found = [n for n in os.listdir(path) if n.lower().endswith(PROJECT_EXTENSIONS)]
-            if len(found) != 1:
-                return None
-            path = os.path.join(path, found[0])
-    except OSError:
-        return None
-    text = read_script(path) if path.lower().endswith(PROJECT_EXTENSIONS) else None
-    if text is None:
-        return None
+def assembly_name(path, text):
+    """What `dotnet run --project` builds from the project file `path` whose text is `text`, lower case: its
+    <AssemblyName>, else its file name without the extension. The file is read by the hook (hook.project_name)."""
     name = _ASSEMBLY_NAME.search(text)
     return (name.group(1) if name else os.path.splitext(os.path.basename(path))[0]).lower()
 
@@ -914,8 +887,9 @@ def _writes(program, segment):
     return program in GUARD_PROGRAMS or ">" in HARMLESS_REDIRECT.sub("", segment)
 
 
-def _names_folder(text):
-    """True when `text` names the record's folder itself, or a wildcard in it that matches the record's name."""
+def _names_record_folder(text):
+    """True when `text` names the record's folder itself, or a wildcard in it that matches the record's name (what a
+    folder delete or move names)."""
     for match in _RECORD_FOLDER.finditer(text):
         tail = match.group(1)
         if not tail or ("*" in tail or "?" in tail) and fnmatch.fnmatch(RECORD_NAME, tail.lower()):
@@ -925,16 +899,41 @@ def _names_folder(text):
 
 def _writes_record(program, segment, whole_low):
     """A segment that writes, copies, moves or deletes the readiness record: a guard program or a `>` redirection
-    naming its path in any spelling, a deleter or mover naming its folder, a .NET file call in a command that names
-    either; or the record's bare name in a command that names the ProgramData folder (`cd` there first)."""
+    naming its path in any spelling, a deleter or mover naming its folder (or a wildcard there that matches its
+    name), a .NET file call in a command that names either; or its bare name in a command that names the ProgramData
+    folder (`cd` there first)."""
     segment, whole_low = _normal(segment), _normal(whole_low)
     if _DOTNET_WRITE.search(segment):
-        return bool(_RECORD_PATH.search(whole_low)) or _names_folder(whole_low)
+        return bool(_RECORD_PATH.search(whole_low)) or _names_record_folder(whole_low)
     if not _writes(program, segment):
         return False
-    if _RECORD_PATH.search(segment) or (program in FOLDER_DELETERS and _names_folder(segment)):
+    if _RECORD_PATH.search(segment):
         return True
-    return RECORD_NAME in segment.lower() and bool(_PROGRAMDATA.search(whole_low))
+    if program in FOLDER_DELETERS and _names_record_folder(segment):
+        return True
+    # A whole name: Windows drops a name's trailing dots and spaces, so `fleet-readiness.json.` is the record too
+    return re.search(r"(?<![\w.-])" + re.escape(RECORD_NAME) + r"(?!\.*[\w-])", segment.lower()) is not None \
+        and bool(_PROGRAMDATA.search(whole_low))
+
+
+# The host rule's session state (deskcheck_hostrule.STATE_FOLDER in the temp folder, CACHE_FOLDER in the user's cache
+# folder) and the markers' spare folder (SPARE_FOLDER), for the file tools only (_judge_file): a Write or Edit whose
+# path has one of these names as a path part. A shell command is not read for them: every ask writes both marker copies
+# (state.write_marker), so losing one folder loses no Event, and a shell rule that reads a command's targets guesses
+# three shells' grammar.
+STATE_NAMES = (STATE_NAME, CACHE_FOLDER, SPARE_FOLDER)
+
+
+def _names_state(path):
+    """True when a state name (STATE_NAMES) is a path part of `path` (Windows drops a part's trailing dots and
+    spaces), or a part with a wildcard that holds the state folder's name matches one."""
+    for part in re.split(r"[\\/]+", path or ""):
+        low = part.lower().rstrip(". ")
+        if low in STATE_NAMES:
+            return True
+        if STATE_NAME in low and any(c in low for c in "*?[") and any(fnmatch.fnmatchcase(n, low) for n in STATE_NAMES):
+            return True
+    return False
 
 
 def _new_texts(tool_input):
@@ -1019,6 +1018,8 @@ def _judge_file(tool_input, read_file, record):
     if (record and norm == _full_path(record)) or _RECORD_PATH.search(norm) \
             or re.search(r"\\[a-z]\\programdata\\deskcheck\\fleet-readiness\.json$", norm):
         return Judgement(READINESS_RECORD, path)
+    if _names_state(norm):
+        return Judgement(HOSTRULE_STATE, path)
     if not _SETTINGS.search(path):
         return Judgement(NONE, path)
     return Judgement(_judge_settings(path, tool_input, read_file), path)

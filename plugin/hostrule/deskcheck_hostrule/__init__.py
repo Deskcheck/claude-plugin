@@ -10,10 +10,21 @@ standard library only.
 The pre-filter's application names come from the session state's app.json (state.py) while it still
 matches the nearest deskcheck.toml's modification time and size; app_names_cached() says None when it does not, and the
 call then takes the hook's slow path, which reads the toml and writes the cache.
+
+Every file the rule reads or writes goes through the Journal's pathgate, and the payload is read through the Journal's
+Call (deskcheck_journal.call): both from the plugin's journal folder, beside this package's.
 """
 import json
 import os
 import re
+import sys
+
+# The Journal module's folder (the packages deskcheck_journal), beside this package's in the plugin.
+JOURNAL = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "journal")
+if JOURNAL not in sys.path:
+    sys.path.insert(0, JOURNAL)
+from deskcheck_journal import call as calls  # noqa: E402  (stdlib only: the payload's one reading)
+from deskcheck_journal import pathgate  # noqa: E402  (stdlib only: the one gate for a file)
 
 # The pre-filter's triggers. Short common words match only as whole words; the rest as text.
 TRIGGER_WORDS = frozenset(("run", "record", "catalogue", "check", "locate", "conformance", "start", "cmd", "iex", "plugin"))
@@ -30,72 +41,77 @@ TRIGGER_TEXT = (
     "fleet-readiness.json", "programdata", "progra~", "allusersprofile", "commonapplicationdata",
     # the plugin's enablement
     "settings.json", "settings.local.json", "enabledplugins",
+    # a file tool's path into the host rule's own session state, which holds the exception markers (pathgate's name of
+    # its folder; the names in the cache folder hold it too; a shell command is not read for it)
+    pathgate.STATE_FOLDERS[1],
 )
 _WORD = re.compile(r"[a-z0-9_-]+")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,128}")
-STATE_FOLDER = "deskcheck-hostrule"
+# The state folder's names, in the temp folder and in the user's cache folder, and the spare markers' folder's
+# (pathgate.hostrule_spare_dir): the classifier reads them.
+STATE_FOLDER = pathgate.STATE_FOLDERS[1]
+CACHE_FOLDER = pathgate.CACHE_FOLDERS[STATE_FOLDER]
+SPARE_FOLDER = pathgate.SPARE_FOLDER
 TOML = "deskcheck.toml"
 # The runner's overrides of `[app] exe` and `[app] process`: the environment beats deskcheck.toml, as for the runner
 # (app_overrides).
 APP_EXE, APP_PROCESS = "DESKCHECK_APP_EXE", "DESKCHECK_APP_PROCESS"
 
 
-def state_dir():
-    """`deskcheck-hostrule` in the temp folder: the first of TMPDIR, TEMP, TMP that names a folder, as the Journal's
-    config.state_dir() finds it, else tempfile's. No override."""
-    for name in ("TMPDIR", "TEMP", "TMP"):
-        value = os.environ.get(name)
-        if value and os.path.isdir(value):
-            return os.path.join(os.path.abspath(value), STATE_FOLDER)
-    import tempfile
-    return os.path.join(tempfile.gettempdir(), STATE_FOLDER)
+def state_dir(make=True):
+    """The host rule's state folder: pathgate.hostrule_state_dir(), the same function the gate's root table takes it
+    from (`deskcheck-hostrule` in the temp folder while it is private to the user, else CACHE_FOLDER in the user's own
+    cache folder, else pathgate.NO_FOLDER; no override; without `make`, named and not made). The rule itself - temp_dir,
+    private_folder, own_folder, cache_dir - is pathgate's, one copy for the Journal and the host rule."""
+    return pathgate.hostrule_state_dir(make)
 
 
-def session_dir(data):
+def session_dir(data, make=True):
     """The session's state folder, or None when the payload's session_id is no plain folder name: the session then
-    keeps no state (a repeated notice, an app.json read again), never a path outside the state folder."""
+    keeps no state (a repeated notice, an app.json read again), never a path outside the state folder. `make`: as
+    state_dir."""
     session = data.get("session_id")
     if not isinstance(session, str) or not _SESSION.fullmatch(session):
         return None
-    return os.path.join(state_dir(), session)
+    return os.path.join(state_dir(make), session)
 
 
-def marker_path(data):
+def marker_path(data, spare=False, make=True):
     """The exception marker of the payload's call, `<session>/ask-<tool_use_id>.json`, or None
-    when the session_id or the tool_use_id is no plain file name. PostToolUse's pre-filter is that file's existence."""
-    folder = session_dir(data)
+    when the session_id or the tool_use_id is no plain file name. With `spare`, its spare copy in SPARE_FOLDER, written
+    beside it on every ask (state.write_marker). PostToolUse's pre-filter asks for either file first, without
+    `make`: a look makes no folder, only a written marker does."""
+    folder = session_dir(data, make) if not spare else None
+    if spare and isinstance(data.get("session_id"), str) and _SESSION.fullmatch(data["session_id"]):
+        folder = os.path.join(pathgate.hostrule_spare_dir(make), data["session_id"])
     call = data.get("tool_use_id")
     if not folder or not isinstance(call, str) or not _SESSION.fullmatch(call):
         return None
     return os.path.join(folder, "ask-%s.json" % call)
 
 
-def find_toml(cwd):
-    """The nearest deskcheck.toml at or above `cwd`, as the runner finds it, or None."""
-    folder = os.path.abspath(cwd or os.getcwd())
-    while True:
-        path = os.path.join(folder, TOML)
-        if os.path.isfile(path):
-            return path
-        parent = os.path.dirname(folder)
-        if parent == folder:
-            return None
-        folder = parent
+CACHE_LIMIT = 64 * 1024  # the session's app.json
+
+
+def find_toml(data):
+    """The nearest deskcheck.toml at or above the call's folder (the Call's folder), as the runner finds it, through
+    pathgate (a folder it refuses has none), or None."""
+    folder = pathgate.nearest(calls.of(data).folder, TOML, want_file=True)
+    return os.path.join(folder, TOML) if folder else None
 
 
 def toml_key(path):
     """(path, mtime, size) of a deskcheck.toml, or None for no file."""
     if path is None:
         return None
-    st = os.stat(path)
+    st = pathgate.stat_of(path)
     return path, st.st_mtime, st.st_size
 
 
 def read_cache(folder, key):
     """The session's cached (exe, process) for `key` (toml_key), or None for a cache that is missing or stale."""
     try:
-        with open(os.path.join(folder, "app.json"), encoding="utf-8") as f:
-            cached = json.load(f)
+        cached = json.loads(pathgate.read_text(os.path.join(folder, "app.json"), CACHE_LIMIT, errors="strict"))
         if (cached["toml"], cached["mtime"], cached["size"]) != key:
             return None
         return cached["exe"], cached["process"]
@@ -114,10 +130,10 @@ def app_overrides(exe, process):
 def app_names_cached(data):
     """The pre-filter's application names for the call - `[app] exe`'s file name and `[app] process`'s stem, lower
     case, after app_overrides() - from the cache; the environment's alone where no deskcheck.toml is found; None when
-    the cache cannot answer."""
+    the cache cannot answer (a session folder not made yet among them: a read makes no folder)."""
     try:
-        key = toml_key(find_toml(data.get("cwd")))
-        folder = session_dir(data) if key else None
+        key = toml_key(find_toml(data))
+        folder = session_dir(data, make=False) if key else None
         cached = read_cache(folder, key) if folder else None
     except (OSError, ValueError):
         return None
@@ -132,8 +148,8 @@ def app_names_cached(data):
 
 def call_text(data):
     """The text the pre-filter reads: a shell call's command, or a file tool's path."""
-    tool_input = data.get("tool_input") or {}
-    return tool_input.get("command") or tool_input.get("file_path") or tool_input.get("notebook_path") or ""
+    this = calls.of(data)
+    return this.command or this.file_path
 
 
 def may_concern(text, app_names=()):

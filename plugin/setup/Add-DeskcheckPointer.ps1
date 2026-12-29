@@ -6,15 +6,18 @@
 .DESCRIPTION
   Files considered, in the project root: CLAUDE.md and AGENTS.md, and GEMINI.md and
   .github\copilot-instructions.md where they exist. Each gets one short section between the lines
-  <!-- deskcheck:begin --> and <!-- deskcheck:end --> that points to the kit's lessons at the release of
-  this plugin (its .claude-plugin\plugin.json). Everything outside the markers stays byte for byte as it
-  was, the byte-order mark and the line endings included: files are read and written only as bytes.
+  <!-- deskcheck:begin --> and <!-- deskcheck:end --> that points to the kit's lessons on the main branch
+  of the public plugin repository, the same link for every version. Everything outside the markers stays
+  byte for byte as it was, the byte-order mark and the line endings included: files are read and written
+  only as bytes.
 
   Plan, per file:
     import-skip    a line outside a fenced block that is @<file> or @./<file> for one of the four files, and
                    following such imports reaches a file that has or gets the section: no section here. An
                    import of a missing file, or a loop of imports, is no import: the loop's first file (in
-                   the order above) gets the section, and the others still import it
+                   the order above) gets the section, and the others still import it. A file that is a link to
+                   another of the four counts as such an import (CLAUDE.md linked to AGENTS.md is one file with two
+                   names); its hash is that of the link's target as written in the link
     none           the current section is there (line endings ignored)
     replace        a section that differs: only the lines between the markers change, shown as a difference
     add            no section: it goes after the last byte, in the file's line ending (the first one found;
@@ -25,8 +28,13 @@
     create-import  CLAUDE.md is missing: a new file holding only @AGENTS.md
   A UTF-8 byte-order mark is no part of line 1: an import or a begin marker there counts.
   Refused (nothing is written): two begin markers, or a begin without an end (setup.malformed_section); a
-  file the plan writes that is read-only or cannot be opened for writing (setup.file_not_writable); a file
-  in UTF-16 or with a NUL byte (setup.file_not_utf8).
+  file the plan writes that is read-only or cannot be opened for writing (setup.file_not_writable); a file the
+  plan writes that is a link, or lies in a linked .github folder (setup.file_is_link: the write would change the
+  link's target, a file the plan does not name); a link that leads nowhere, to another link or to another computer,
+  whose target is not opened (setup.file_is_link too); a file in UTF-16 or with a NUL byte (setup.file_not_utf8).
+  A link is a symbolic link or a junction, and also a file git tracks as a link and checked out as a plain file that
+  holds the target's path (core.symlinks false, Git for Windows' default): text added there would be committed as the
+  link's target.
 
   -Mode Show prints the plan as one JSON object (schema deskcheck.pointer-plan/1) and writes nothing. Each
   file entry has `ignored`: true when `git check-ignore` in the project root says git ignores the file (a
@@ -75,7 +83,7 @@ function Get-Release {
     [string]$version
 }
 
-function Get-Section([string]$Release) {
+function Get-Section {
     # LF here; each plan converts it to the file's line ending.
     @(
         $Begin
@@ -84,8 +92,8 @@ function Get-Section([string]$Release) {
         'This project tests its desktop application with Deskcheck.'
         ''
         '- Lessons for AI agents, one folder per agent step (`lessons-*`):'
-        "  https://github.com/Deskcheck/claude-plugin/tree/v$Release/plugin/skills"
-        '  The same files are in the installed Deskcheck plugin, in its `skills` folder.'
+        '  https://github.com/Deskcheck/claude-plugin/tree/main/plugin/skills'
+        '  The lessons of the installed version are in the installed Deskcheck plugin, in its `skills` folder.'
         '- GUI work (a run, a recording, a catalogue capture, a check, a UIA dump, starting the application) runs in the'
         '  fleet VM once this machine has a fleet readiness record. Claude Code enforces this through the Deskcheck plugin;'
         '  other agents follow it from the lessons.'
@@ -104,6 +112,56 @@ function Test-Writable([string]$Path) {
     if ((Get-Item -LiteralPath $Path -Force).IsReadOnly) { return $false }
     try { $s = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'ReadWrite'); $s.Dispose(); $true }
     catch { $false }
+}
+
+# True when git tracks the file as a link and this checkout holds it as a plain file whose text is the link's target
+# (core.symlinks false). Outside a git repository, with git missing or on any failure: false.
+function Test-GitLinkAsFile([string]$Root, [string]$File) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $File) -PathType Leaf)) { return $false }
+    try {
+        $r = Invoke-NativeCapture 'git' @('ls-files', '-s', '--', $File) $Root 20000
+        if ($r.timed_out -or $r.exit -ne 0 -or $r.out -notmatch '^120000 ') { return $false }
+        # With core.symlinks on, a plain file here is a change git would commit as a plain file.
+        $r = Invoke-NativeCapture 'git' @('config', '--type=bool', '--get', 'core.symlinks') $Root 20000
+        (-not $r.timed_out) -and $r.exit -eq 0 -and $r.out.Trim() -eq 'false'
+    }
+    catch { $false }
+}
+
+# Where a planned file that is a link, or lies in a linked .github, leads: {Part: the link, Text: its target as written,
+# Target: the full path of the file it stands for, or $null when the text is no path}; $null when there is no link. The
+# target is worked out as text and not opened: it may be on another computer, which a look would sign in to.
+function Get-FileLink([string]$Root, [string]$File) {
+    $part = Get-LinkPart $Root $File
+    if ($part) { $text = [string]@((Get-Item -LiteralPath (Join-Path $Root $part) -Force).Target)[0] }
+    elseif (Test-GitLinkAsFile $Root $File) {
+        $part = $File
+        $text = $Utf8.GetString([IO.File]::ReadAllBytes((Join-Path $Root $File)))
+    }
+    else { return $null }
+    $target = $null
+    try {
+        # Windows PowerShell gives a link to \\server\share as UNC\server\share.
+        $path = $text.Replace('/', '\') -replace '^UNC\\', '\\'
+        if ($path) {
+            $target = [IO.Path]::GetFullPath([IO.Path]::Combine((Split-Path -Parent (Join-Path $Root $part)), $path))
+            if ($part -ne $File) { $target = Join-Path $target $File.Substring($part.Length + 1) }
+        }
+    }
+    catch { $target = $null }
+    [pscustomobject]@{ Part = $part; Text = $text; Target = $target }
+}
+
+# Whether a link's target may be opened: a path on this project's own drive or share or on a drive of this computer.
+function Test-OwnComputer([string]$Root, [string]$Target) {
+    (-not $Target.StartsWith('\\')) -or [IO.Path]::GetPathRoot($Target) -eq [IO.Path]::GetPathRoot($Root)
+}
+
+function New-LinkRefusal([string]$File, [string]$Link, [string]$Section) {
+    $what = if ($Link -eq $File) { "$File is a link" } else { "$File lies in the linked folder $Link" }
+    [ordered]@{ file = $File; code = 'setup.file_is_link'
+        message = "$what, so writing it would change the link's target; add the section to the target by hand, or put a file of its own in the link's place, then run the setup again"
+        would_add = $Section }
 }
 
 # The file's text split into lines, each with the character offsets of its start and of its end (the end
@@ -180,8 +238,8 @@ function New-Entry([string]$File, [string]$Hash, [string]$Action, [bool]$Bom, [s
     }
 }
 
-function Get-FilePlan([string]$Root, [string]$File, [string]$Section, [string]$Release) {
-    $path = Join-Path $Root $File
+# $Path is where the file's text is: the file itself, or the target of a link.
+function Get-FilePlan([string]$Path, [string]$File, [string]$Section, [string]$Release) {
     $bytes = [IO.File]::ReadAllBytes($path)
     $hash = Get-Hash $bytes
     if ([Array]::IndexOf($bytes, [byte]0) -ge 0 -or ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF)))) {
@@ -245,13 +303,33 @@ function Test-ReachesSection([string]$File, $Entries, $Imports) {
 }
 
 function Get-Plan([string]$Root, [string]$Release) {
-    $section = Get-Section $Release
+    $section = Get-Section
     $entries = [ordered]@{}
     $imports = @{}
     $fallbacks = @{}
+    $links = @{}
     $refusals = New-Object System.Collections.Generic.List[object]
     foreach ($f in $Files) {
         $path = Join-Path $Root $f
+        $link = Get-FileLink $Root $f
+        if ($link) {
+            $links[$f] = $link.Part
+            $other = @($Files | Where-Object { $_ -ne $f -and $link.Target -eq [IO.Path]::GetFullPath((Join-Path $Root $_)) })
+            if ($other.Count -gt 0) {
+                # One file with two names: the section goes into the file itself. Such a link has no plan of its own.
+                $entries[$f] = New-Entry $f (Get-Hash ($Utf8.GetBytes($link.Text))) 'import-skip' $false 'lf' $false $null $null $null
+                $imports[$f] = $other[0]
+                $fallbacks[$f] = $null
+                continue
+            }
+            if (-not $link.Target -or -not (Test-OwnComputer $Root $link.Target)) { $refusals.Add((New-LinkRefusal $f $link.Part $section)); continue }
+            $item = Get-Item -LiteralPath $link.Target -Force -ErrorAction SilentlyContinue
+            # A linked .github without the file: nothing to plan, as without the folder.
+            if (-not $item -and $link.Part -ne $f) { continue }
+            # A link that leads nowhere, to a folder or to another link has no text to plan from.
+            if (-not $item -or $item.PSIsContainer -or (Test-LinkItem $item)) { $refusals.Add((New-LinkRefusal $f $link.Part $section)); continue }
+            $path = $link.Target
+        }
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             if ($Optional -contains $f) { continue }
             $content = $section.Replace("`n", "`r`n") + "`r`n"
@@ -265,24 +343,36 @@ function Get-Plan([string]$Root, [string]$Release) {
             }
             continue
         }
-        $p = Get-FilePlan $Root $f $section $Release
+        $p = Get-FilePlan $path $f $section $Release
         if ($p.PSObject.Properties['Refusal']) { $refusals.Add($p.Refusal); continue }
         $entries[$f] = $p.Entry
         if ($p.PSObject.Properties['Import']) { $imports[$f] = $p.Import; $fallbacks[$f] = $p.Fallback }
     }
     # An import that reaches no section is none: the first such file, in the order of $Files, takes its add plan,
-    # and the rest are checked again (a loop of imports is broken at its first file).
+    # and the rest are checked again (a loop of imports is broken at its first file). A link has no add plan: a file of
+    # its own takes the section first, and a link that still reaches none is refused.
     do {
         $broken = @($Files | Where-Object { $imports.ContainsKey($_) -and -not (Test-ReachesSection $_ $entries $imports) })
         if ($broken.Count -gt 0) {
-            $entries[$broken[0]] = $fallbacks[$broken[0]]
-            $imports.Remove($broken[0])
+            $first = @(@($broken | Where-Object { $fallbacks[$_] }) + $broken)[0]
+            $imports.Remove($first)
+            if ($fallbacks[$first]) { $entries[$first] = $fallbacks[$first] }
+            else {
+                $entries.Remove($first)
+                $refusals.Add((New-LinkRefusal $first $links[$first] $section))
+            }
         }
     } while ($broken.Count -gt 0)
     # Only a file the plan writes must be writable.
     foreach ($f in @($entries.Keys)) {
         $e = $entries[$f]
-        if ($e.Content -eq $null -or $e.Out.hash -eq 'absent') { continue }
+        if ($e.Content -eq $null) { continue }
+        if ($links.ContainsKey($f)) {
+            $refusals.Add((New-LinkRefusal $f $links[$f] $section))
+            $entries.Remove($f)
+            continue
+        }
+        if ($e.Out.hash -eq 'absent') { continue }
         if (-not (Test-Writable (Join-Path $Root $f))) {
             $refusals.Add([ordered]@{ file = $f; code = 'setup.file_not_writable'
                     message = "$f cannot be written (read-only, or open in another program)"; would_add = $section })

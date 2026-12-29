@@ -17,8 +17,8 @@ below cannot do is a runner gap: name it as one.
 
 ## Steps
 
-1. **Version.** Run `deskcheck --version`; it prints the runner's version. Refuse below 0.1.4, naming both
-   versions (for example: the runner is 0.0.9, this skill needs 0.1.4 or later), and stop. A `deskcheck` that
+1. **Version.** Run `deskcheck --version`; it prints the runner's version. Refuse below 0.1.5, naming both
+   versions (for example: the runner is 0.0.9, this skill needs 0.1.5 or later), and stop. A `deskcheck` that
    is not on PATH is at the path the project's notes give (`[agent] notes` in `deskcheck.toml` names that
    file); with no notes but a fleet wrapper `run-fleet.ps1` beside `deskcheck.toml`, it is the Release
    `deskcheck.exe` the fleet pushes, under the wrapper's `-RunnerBin` default taken from the repository root
@@ -44,9 +44,8 @@ below cannot do is a runner gap: name it as one.
    `run enrolled` is the gate. When asked for less or more, run one suite (`deskcheck-fleet -Arguments 'run
    suite <name>'`), one case (`deskcheck-fleet -Arguments 'run case <name>'`; `--suite <suite>` adds its
    suite's state) or the regression list (`deskcheck-fleet -Arguments 'run regression'`); same exit codes.
-5. **The exit code is the verdict** - the table, not the wording of the fleet's `Result:` line (which calls
-   every nonzero runner exit "the suite failed"). One run; after 70 or 71 at most one retry, which the report
-   names.
+5. **The exit code is the verdict** - the table, not the wording of the fleet's `Result:` line (its "the suite
+   failed" stands for a refusal too). One run; after 6, 70 or 71 at most one retry, which the report names.
 
    | Exit | Means | Do |
    | --- | --- | --- |
@@ -55,12 +54,15 @@ below cannot do is a runner gap: name it as one.
    | 2 | usage error - the runner could not parse the arguments; no result | report it with the usage line it printed; it says nothing about the application. A usage exit from the notes' own run line (an older setup wrote it with a positional `run`, which the gate takes as its own) means the notes are old: say that `/deskcheck:lanes` renews them |
    | 4 | license refused - the runner checked the license key and refused the run before the application started | report the `license:` line it printed, which names what to fix; no retry, except a line that says the license service could not be reached: retry once a few minutes later and say so |
    | 5 | quota used up - the runner checked the license and the month's quota of test runs is used up; the run did not start | report the `license:` line it printed (the month's total, the limit, the date the count starts again); no retry |
+   | 6 | not finished - no case failed, and the environment interrupted at least one (the screen was lost) | no product failure and no pass; report the unfinished cases with what interrupted them, retry once and say so |
+   | 7 | wrong build - the application was not the build asked for, so no verdict of the run counts | report the rule it broke, from the report; no retry until the build is right |
    | 70 | no result - the run ended without a verdict (a time-out, a hang, a crash, a runner fault: its exit 3) | never a product failure; name the cause from the run's output (the guest console block or the infrastructure error), retry once and say so; report a second 70 as no result |
-   | 71 | refused, nothing touched (no free lane, an unverifiable binary, a missing precondition) | fix the precondition it names, retry once; a second 71 is reported as refused |
+   | 71 | refused, nothing touched (no free lane, an unverifiable binary, a missing precondition) | fix the precondition it names, retry once; a second 71 is reported as refused. An application older than its sources: build it; `-AllowStaleExe` only when the developer means the older build. A file or folder refused for its owner or as a link (the message says "is owned by", "is a reparse point", "the owner of" or "has no owner"): report the message and stop, no retry. Never remove, rename or take over that path yourself: it may be another account's fleet |
 
 6. **Report** the verdict, the run's `Result:` line and its provenance header (printed first; `provenance.txt`
    keeps it): the worktree, the branch, the commit (`head at run`), the exe and build SHA-256s (`exe sha256`,
-   `build sha256`: all files pushed with it), the lane (`vm`). `** STALE EXE **` is an older build: say so.
+   `build sha256`: the files pushed with it; for an exe pushed alone, not its `.build.json`),
+   the lane (`vm`). `** STALE EXE **` is an older build: say so.
 7. **Triage after exit 1** - read, never fix. The `Artifacts:` line of the run names its run folder; each case
    has a folder there, or in a run folder of the same name beside another feature's cases, with its
    `report.txt` and screenshots. `Failures:` in `report.txt` names the suite, case and step, the failed

@@ -60,7 +60,8 @@ if ($Mode -eq 'Write') {
 
 # A fleet built by hand is no refusal here: Hyper-V and the Hyper-V Administrators group change no fleet, and a named
 # lane group beside a hand-built default group needs them too. The golden and lanes phases refuse a foreign fleet.
-$state = (& (Join-Path $PSScriptRoot 'Get-DeskcheckFleetState.ps1')) | ConvertFrom-Json
+# Write is elevated: the state it reads must not start the project's runner.
+$state = (& (Join-Path $PSScriptRoot 'Get-DeskcheckFleetState.ps1') -NoRunner:($Mode -eq 'Write')) | ConvertFrom-Json
 if ($state.hyperv -eq 'unavailable') {
     $reason = if ($state.details.PSObject.Properties['reason']) { $state.details.reason } else { $null }
     Exit-Refused 'setup.hyperv_unavailable' "Hyper-V cannot run on this machine ($reason): the VMs need Windows Pro, Enterprise or Server on a processor with virtualization on" ([ordered]@{ reason = $reason })

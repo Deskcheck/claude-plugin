@@ -1,4 +1,15 @@
-# What the setup scripts share; each dot-sources this file. No script of its own: it defines functions only.
+# What the setup scripts share; each dot-sources this file. No script of its own: it defines functions, and first of all
+# cleans this process's module path.
+
+# In Windows PowerShell PowerShell 7's own module folders leave the PSModulePath of this process, and so of every process
+# it starts. It says nothing: a script's output is read as JSON. A script's Join-Path before this may have loaded
+# PowerShell 7's Microsoft.PowerShell.Management; its cmdlets work, and the other modules load from the cleaned path
+# (measured 2026-12-26, pwsh 7.7.1). PowerShell 7 itself keeps its path.
+. "$PSScriptRoot\ModulePath.ps1"
+$null = Repair-ModulePath
+
+# Whom a path in the machine folder may belong to: Get-RecordRules, Get-MachinePathDistrust.
+. (Join-Path $PSScriptRoot 'MachinePathTrust.ps1')
 
 function ConvertTo-AsciiJson([string]$Json) {
     # Every character outside ASCII as \uXXXX: the output reads the same in any console code page.
@@ -15,6 +26,55 @@ function Write-Envelope([string]$Code, [string]$Message, $Details = $null) {
 function Exit-Usage([string]$Message) {
     Write-Envelope 'setup.usage' $Message
     exit 2
+}
+
+# A text as a PowerShell literal, and back. PowerShell ends a single-quoted literal at the four typographic single quotes
+# too, so each of them is doubled as well. Up to 0.1.4 a script doubled ' alone: -Old reads what it wrote.
+function ConvertTo-Literal([string]$Text) { "'" + ($Text -replace "['\u2018-\u201B]", '$0$0') + "'" }
+function ConvertFrom-Literal([string]$Quoted, [switch]$Old) {
+    $inner = $Quoted.Substring(1, $Quoted.Length - 2)
+    if ($Old) { $inner -replace "''", "'" } else { $inner -replace "(['\u2018-\u201B])\1", '$1' }
+}
+
+# What a file is written to first, beside its target.
+function Get-PartPath([string]$To) { $To + '.deskcheck-part' }
+
+# The part an ended call left beside a file. One that cannot be deleted stops nothing: the next write there says why.
+function Remove-PartFile([string]$To) {
+    $part = Get-PartPath $To
+    try { if (Test-Path -LiteralPath $part -PathType Leaf) { Remove-Item -LiteralPath $part -Force } } catch { }
+}
+
+# One rename over an existing file or to a new name, all or nothing: the .NET Framework has no call for both. 9 is
+# MOVEFILE_REPLACE_EXISTING and MOVEFILE_WRITE_THROUGH. Tried again for about 2 seconds, as Install-DeskcheckRunner.ps1
+# does (a virus scanner may still read a file just written); then the target is as it was, and the reason is thrown.
+function Move-PartOver([string]$To) {
+    if (-not ('DeskcheckSetup.FileRename' -as [type])) {
+        Add-Type -Namespace DeskcheckSetup -Name FileRename -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern bool MoveFileEx(string from, string to, uint flags);
+'@
+    }
+    $part = Get-PartPath $To
+    $until = [DateTime]::UtcNow.AddSeconds(2)
+    while (-not [DeskcheckSetup.FileRename]::MoveFileEx($part, $To, 9)) {
+        $why = New-Object ComponentModel.Win32Exception ([Runtime.InteropServices.Marshal]::GetLastWin32Error())
+        if ([DateTime]::UtcNow -ge $until) { throw "$To could not be replaced: $($why.Message)." }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
+# Writes a file so that it holds its old bytes or the new ones whenever the process ends. Its folder must be there.
+function Write-WholeFile([string]$To, [byte[]]$Bytes) {
+    if ($null -eq $Bytes) { $Bytes = New-Object byte[] 0 }
+    try {
+        $stream = New-Object IO.FileStream((Get-PartPath $To), [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+        Move-PartOver $To
+    } catch {
+        Remove-PartFile $To
+        throw
+    }
 }
 
 function Test-DeskcheckClone([string]$Dir) {
@@ -159,6 +219,19 @@ function Get-RealPath([string]$Full) {
         if ($Full -eq $before) { break }
     }
     $Full
+}
+
+# golden-projects.json as parsed, with every project's folder in the spelling Get-RealPath gives, so that one project is
+# one project whether it was named by a subst drive or by the folder behind the drive. The caller's -ProjectRoot goes
+# through Get-RealPath too. $Parsed itself is changed and returned.
+function ConvertTo-RealProjectRoots($Parsed) {
+    foreach ($p in @(Get-Property $Parsed 'projects' | Where-Object { $null -ne $_ -and $_.PSObject.Properties['root'] -and $_.root })) {
+        $p.root = Get-RealPath ([string]$p.root)
+    }
+    if ($null -ne $Parsed -and $Parsed.PSObject.Properties['gui_user_administrators']) {
+        $Parsed.gui_user_administrators = @($Parsed.gui_user_administrators | Where-Object { $_ } | ForEach-Object { Get-RealPath ([string]$_) })
+    }
+    $Parsed
 }
 
 # True when $Path is $Root or a folder below it: both made full paths (a relative one against the current folder) in the
@@ -434,45 +507,105 @@ function Test-MarketplaceRelease([string]$Dir) {
 # The root of the Deskcheck source (a clone or an unpacked release; see Find-DeskcheckSource): what the fleet scripts use.
 function Find-DeskcheckClone([string]$DeskcheckRoot, [string]$ProjectRoot = '') { (Find-DeskcheckSource $DeskcheckRoot $ProjectRoot).root }
 
-# %ProgramData% lets every account create a folder or a file there, and the creator owns it, so
-# a file another account put in the machine folder would steer the elevated phases (golden-projects.json names folders
-# whose prerequisites run as the guest administrator; the machine file moves the golden and the VM store). A machine
-# path is trusted when it does not exist, or when it is owned by Administrators, SYSTEM or the account that runs and is
-# no reparse point (a junction or a link). The first path that is not, as text; or nothing. $OwnSid is the tests' seam.
-function Get-MachinePathDistrust([string[]]$Paths, [string]$OwnSid = '') {
-    if (-not $OwnSid) { $OwnSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
-    $trusted = @('S-1-5-32-544', 'S-1-5-18', $OwnSid)
-    foreach ($path in $Paths) {
-        if (-not $path) { continue }
-        $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-        if ($null -eq $item) { continue }
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return "$path is a reparse point (a junction or a link)" }
-        $sid = (Get-Acl -LiteralPath $path).GetOwner([Security.Principal.SecurityIdentifier])
-        if ($null -eq $sid) { return "$path has no owner that can be read" }
-        if ($trusted -notcontains $sid.Value) {
-            $name = try { $sid.Translate([Security.Principal.NTAccount]).Value } catch { $sid.Value }
-            return "$path is owned by $name"
-        }
+# Whether an item of the file system is a symbolic link or a junction. Only those two: a file or folder OneDrive keeps in
+# the cloud is a reparse point too, and it is the file itself.
+function Test-LinkItem($Item) {
+    ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and @('SymbolicLink', 'Junction') -contains $Item.LinkType
+}
+
+# The first part of $RelativePath below $Root that is a link ('.deskcheck', '.github' or the file itself; / between the
+# names), or $null. The link is looked at, never what it leads to.
+function Get-LinkPart([string]$Root, [string]$RelativePath) {
+    $at = $Root
+    $part = ''
+    foreach ($name in $RelativePath.Replace('\', '/').Split('/')) {
+        $at = Join-Path $at $name
+        $part = if ($part) { "$part/$name" } else { $name }
+        $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
+        if (-not $item) { return $null }
+        if (Test-LinkItem $item) { return $part }
+    }
+    $null
+}
+
+# Refuses setup.file_is_link when a path a script is about to write or empty lies behind a link in the project: a
+# repository can hold a linked .deskcheck, and the write or the delete would hit the folder it leads to.
+function Assert-NoLink([string]$Root, [string[]]$RelativePaths) {
+    foreach ($relative in $RelativePaths) {
+        $link = Get-LinkPart $Root $relative
+        if (-not $link) { continue }
+        Exit-Refused 'setup.file_is_link' "$link in $Root is a link, so writing $relative would change what the link leads to; nothing was written: put a folder or file of its own in the link's place, then run the setup again" ([ordered]@{ file = $link; path = $relative })
     }
 }
 
-# Get-MachinePathDistrust as a refusal: an exception that names its own code (setup.machine_untrusted), so
+# What to do about a machine path setup does not trust, by the reason's Kind (Get-MachinePathDistrustReason), never by its
+# words; '' for a kind it does not know. No text may lead to the loss of what the path holds: it may be another
+# account's golden image, its VMs or the only copy of its passwords. The fleet module says the same of the machine file
+# (Get-GuiFleetMachineFileRemedy), the runner too (MachineFileTrust.cs).
+function Get-MachinePathAdvice($Reason) {
+    $path = $Reason.Path
+    switch ($Reason.Kind) {
+        'owner' {
+            $text = 'Leave it where it is: it may belong to a fleet in use, and the passwords setup keeps open only for the account that wrote them. ' +
+                "Run setup as that account. Or, when that account's user or the machine's administrator confirms it, make Administrators its owner " +
+                "from an elevated prompt (icacls `"$path`" /setowner *S-1-5-32-544)"
+            # The old owner's own rule outlives /setowner, and these two files steer the elevated phases. Never for the
+            # other files: /reset would give the credential and the readiness record the folder's rules for their own.
+            if (-not $Reason.IsFolder -and (Split-Path $path -Leaf) -in 'deskcheck.local.toml', 'golden-projects.json') {
+                "$text, then drop the rights the old owner has on it (icacls `"$path`" /reset). Its text stays; read it, and correct what is wrong, before setup runs again"
+            } else { "$text; what it holds stays" }
+        }
+        'link' {
+            $text = 'Leave it as it is and ask who made it: a fleet may reach its golden image and its VMs through it. Deskcheck needs a real file in a real folder at this path'
+            if ($Reason.IsFolder) { $text } else { "$text. Windows marks a file that a cloud service keeps (OneDrive) the same way" }
+        }
+        { $_ -in 'unreadable', 'no-owner' } {
+            'Whose it is cannot be told, and it may be a good one: before you change anything, look at its owner ' +
+            "(cmd /c dir /q `"$path`") and its rights (icacls `"$path`") from an elevated prompt"
+        }
+        default { '' }
+    }
+}
+
+# Get-MachinePathDistrustReason as a refusal: an exception that names its own code (setup.machine_untrusted), so
 # Get-FleetPathsOrRefuse tells it from every other failure of Get-FleetPaths.
 function Assert-MachinePathTrusted([string[]]$Paths) {
-    $reason = Get-MachinePathDistrust $Paths
-    if (-not $reason) { return }
-    $e = New-Object InvalidOperationException ("the machine folder is not to be trusted: $reason. Another account may have " +
-        "put it there; remove it, or make Administrators its owner from an elevated prompt (icacls <path> /setowner *S-1-5-32-544)")
+    $distrust = Get-MachinePathDistrustReason $Paths
+    if (-not $distrust) { return }
+    $reason = $distrust.Text
+    $said = @($reason, (Get-MachinePathAdvice $distrust) | Where-Object { $_ }) -join '. '
+    $e = New-Object InvalidOperationException "the machine folder is not to be trusted: $said"
     $e.Data['setup_code'] = 'setup.machine_untrusted'
     $e.Data['reason'] = $reason
     throw $e
 }
 
+# A file's or folder's owner and access rules, and a folder's rules set. Not Get-Acl and Set-Acl: a Windows PowerShell
+# that inherits PowerShell 7's module path cannot load the module they are in (Get-PathOwnerSid, MachinePathTrust.ps1).
+function Get-PathAcl([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::GetAccessControl($item) } else { $item.GetAccessControl() }
+}
+function Set-FolderAcl([string]$Folder, [Security.AccessControl.DirectorySecurity]$Acl) {
+    $item = Get-Item -LiteralPath $Folder -Force -ErrorAction Stop
+    if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl($item, $Acl) } else { $item.SetAccessControl($Acl) }
+}
+
+# The owner of $Path as a name (BUILTIN\Administrators), or its SID where the account has no name any more.
+function Get-PathOwnerName([string]$Path) {
+    $sid = Get-PathOwnerSid $Path
+    try { (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value } catch { $sid }
+}
+
 # The access rules the elevated phases give %ProgramData%\Deskcheck: Administrators and SYSTEM full control, the
-# account the fleet is for Modify, every account read, the creator of a file or folder in it full control over that one;
-# none inherited from %ProgramData%, whose Users may create files and folders anywhere below it. $Folder is made when
-# missing; one that is not to be trusted is refused, never taken over.
-function Set-MachineFolderAcl([string]$Folder, [string]$ForUser) {
+# account the fleet is for Modify over what is in it but only read and write on the folder itself (with DELETE
+# there it could rename the folder, and the readiness record, which has rules of its own, would leave its path), every
+# account read, the creator of a file or folder in it full control over that one; none inherited from %ProgramData%,
+# whose Users may create files and folders anywhere below it. $Folder is made when missing; one that is not to be
+# trusted is refused, never taken over. -AdministratorsOwner (the elevated phases) makes Administrators its owner in the
+# same call: an owner may always change the rules, so a folder the fleet's account owns (made before setup, or by an
+# elevated New-Item where Windows leaves the user as owner) would let it grant itself DELETE and rename the folder.
+function Set-MachineFolderAcl([string]$Folder, [string]$ForUser, [switch]$AdministratorsOwner) {
     Assert-MachinePathTrusted @($Folder)
     if (-not (Test-Path -LiteralPath $Folder)) { New-Item -ItemType Directory -Force -Path $Folder | Out-Null }
     Assert-MachinePathTrusted @($Folder)
@@ -482,14 +615,40 @@ function Set-MachineFolderAcl([string]$Folder, [string]$ForUser) {
     $rule = { param($Who, $Rights, $Propagation)
         New-Object Security.AccessControl.FileSystemAccessRule($Who, [Security.AccessControl.FileSystemRights]$Rights, $inherit, $Propagation, $allow) }
     $sid = { param($Value) New-Object Security.Principal.SecurityIdentifier $Value }
+    $rules = Get-RecordRules
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
-    $acl.AddAccessRule((& $rule (& $sid 'S-1-5-18') 'FullControl' $none))
-    $acl.AddAccessRule((& $rule (& $sid 'S-1-5-32-544') 'FullControl' $none))
+    if ($AdministratorsOwner) { $acl.SetOwner((& $sid $rules.owner)) }
+    foreach ($full in @($rules.full_control)) { $acl.AddAccessRule((& $rule (& $sid $full) 'FullControl' $none)) }
     $acl.AddAccessRule((& $rule (& $sid 'S-1-3-0') 'FullControl' ([Security.AccessControl.PropagationFlags]::InheritOnly)))
-    $acl.AddAccessRule((& $rule (New-Object Security.Principal.NTAccount $ForUser) 'Modify' $none))
+    $user = New-Object Security.Principal.NTAccount $ForUser
+    $acl.AddAccessRule((& $rule $user 'Modify' ([Security.AccessControl.PropagationFlags]::InheritOnly)))
+    $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($user,
+                [Security.AccessControl.FileSystemRights]'ReadAndExecute, Write', [Security.AccessControl.InheritanceFlags]::None, $none, $allow)))
     $acl.AddAccessRule((& $rule (& $sid 'S-1-5-32-545') 'ReadAndExecute' $none))
-    Set-Acl -LiteralPath $Folder -AclObject $acl -ErrorAction Stop
+    Set-FolderAcl $Folder $acl
+}
+
+# True when the machine folder's own rules are not yet Set-MachineFolderAcl -AdministratorsOwner's in what matters:
+# rules inherited, an owner not among record-rules.json's trusted_owners (or none that can be read: an owner may
+# always change the rules), or an allow rule on the folder itself that lets an account without full_control delete or
+# rename it, delete what is in it through it, or change its rules or owner. A machine set up before 0.1.5 gave the
+# fleet's account Modify on the folder itself (DELETE); a rule only for what is in the folder (InheritOnly) is not the folder's.
+function Test-MachineFolderNeedsRules($Acl) {
+    if (-not $Acl.AreAccessRulesProtected) { return $true }
+    $rules = Get-RecordRules
+    $full = @($rules.full_control)
+    $owner = $Acl.GetOwner([Security.Principal.SecurityIdentifier])
+    if ($null -eq $owner -or @($rules.trusted_owners) -notcontains $owner.Value) { return $true }
+    # GENERIC_ALL (0x10000000) holds them all; GENERIC_WRITE maps to no right among them on a folder, so unlike the
+    # record's check (Set-DeskcheckFleetRecord.ps1 $Changing, which also asks for writes) it is not asked here
+    $removing = [long]([Security.AccessControl.FileSystemRights]'Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership') -bor 0x10000000
+    foreach ($r in @($Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))) {
+        if ($r.AccessControlType -ne 'Allow' -or $full -contains $r.IdentityReference.Value) { continue }
+        if ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        if (([long]$r.FileSystemRights -band $removing) -ne 0) { return $true }
+    }
+    $false
 }
 
 # An elevated phase's first step on the machine folder: Set-MachineFolderAcl, or the phase ends refused
@@ -497,7 +656,7 @@ function Set-MachineFolderAcl([string]$Folder, [string]$ForUser) {
 # not be set). Nothing under the tests' seam (DESKCHECK_SETUP_PROGRAMDATA), whose folder is the test account's.
 function Initialize-MachineFolder($Paths, [string]$ForUser) {
     if ($env:DESKCHECK_SETUP_PROGRAMDATA) { return }
-    try { Set-MachineFolderAcl $Paths.machine_dir $ForUser }
+    try { Set-MachineFolderAcl $Paths.machine_dir $ForUser -AdministratorsOwner }
     catch {
         if ($_.Exception.Data['setup_code'] -eq 'setup.machine_untrusted') {
             Exit-Refused 'setup.machine_untrusted' $_.Exception.Message ([ordered]@{ reason = $_.Exception.Data['reason'] })
@@ -577,8 +736,8 @@ function Get-FleetPaths([string]$Group = '') {
 
 # Get-FleetPaths for a phase script: a group table whose storage it refuses ends the script in the setup.bad_storage
 # envelope (exit 1), naming the group and the key as written, instead of a raw PowerShell error. Any other failure (the
-# machine file cannot be read, a key in it is not a value setup can use) is setup.machine_file_unreadable, in its own
-# words: only a refused storage points at the storage key.
+# machine file cannot be read, a key in it is not a value setup can use, the plugin's own rules file cannot be used:
+# Get-RecordRules) is setup.machine_file_unreadable, in its own words: only a refused storage points at the storage key.
 function Get-FleetPathsOrRefuse([string]$Group = '') {
     try { Get-FleetPaths $Group }
     catch {
@@ -729,12 +888,70 @@ function Get-TableDisplayLanguage([Collections.IDictionary]$Table) {
     $null
 }
 
-# The languages a group's golden holds, from the fleet state's golden record (none listed, or no golden: sealed before
-# it listed them, en-US alone).
-function Get-StateGoldenLanguages($State) {
-    $languages = @(Get-Property (Get-Property $State 'golden') 'languages' | Where-Object { $_ } | ForEach-Object { [string]$_ })
+# The -DisplayLanguage a script was given, as its canonical tag ('' for none): a usage error when it is no specific
+# culture, a refusal without a lane group. The fleet state, the golden and the lanes phases call it first.
+function Get-AskedDisplayLanguageOrRefuse([string]$DisplayLanguage, [string]$Group) {
+    if (-not $DisplayLanguage) { return '' }
+    $tag = [string](ConvertTo-RegionalFormatName $DisplayLanguage)
+    if (-not $tag) { Exit-Usage "-DisplayLanguage is a language tag such as uk-UA (a specific culture): '$DisplayLanguage'" }
+    if (-not $Group) {
+        Exit-Refused 'setup.display_language_default_group' 'the default group runs en-US: a display language belongs to a named lane group (/deskcheck:golden -Group <g> -DisplayLanguage <tag>, then /deskcheck:lanes)' ([ordered]@{ asked = $tag })
+    }
+    $tag
+}
+
+# The languages a golden holds, from the list its record gives: none listed (sealed before it listed them) is en-US alone.
+function Resolve-GoldenLanguages($Listed) {
+    $languages = @($Listed | Where-Object { $_ } | ForEach-Object { [string]$_ })
     if (-not $languages.Count) { $languages = @('en-US') }
     $languages
+}
+
+# A lane group's Windows display language against its golden: the one answer, printed by the fleet state as language and
+# read from there by the golden and lanes phases and their skills. Whether the kept build VM holds the language is
+# another fact, the golden plan's own (Get-BuildVmHeldLanguages in New-DeskcheckGolden.ps1). Every field is always there:
+#   asked: -DisplayLanguage, or $null.   wanted: the group's language, asked, else recorded; $null for none and for the
+#         default group, which runs en-US ([fleet] display_language is no key).
+#   needs_pack: wanted, unless it is en-US, which every golden holds; else $null.
+#   in_golden: no pack is needed, or the golden lists that language.
+#   pack_table: 'present', 'absent' or 'unreadable' (pack_table_error says why): the machine file's
+#         [fleet.language_packs.<needs_pack>]; $null when no pack is needed.
+#   differs: finished lanes run another language than the asked one (none recorded: en-US).
+#   ask: who asks the developer for it - 'golden' before the group's first build begins, else 'lanes' - or $null when
+#         it is asked, recorded or settled by finished lanes.
+function Compare-GoldenLanguage([string]$Group, [string]$Asked, [string]$Recorded, [bool]$HasGolden, $GoldenLanguages,
+    [string]$MachineText, [int]$FinishedLanes, [bool]$BuildBegun) {
+    $askedTag = $null
+    $recordedTag = $null
+    if ($Group) {
+        $askedTag = ConvertTo-RegionalFormatName $Asked
+        $recordedTag = ConvertTo-RegionalFormatName $Recorded
+    }
+    $wanted = if ($askedTag) { $askedTag } else { $recordedTag }
+    $needs = if ($wanted -and $wanted -ne 'en-US') { $wanted } else { $null }
+    $inGolden = -not $needs -or ($HasGolden -and @(Resolve-GoldenLanguages $GoldenLanguages) -contains $needs)
+    $table = $null
+    $tableError = $null
+    if ($needs) {
+        try {
+            $packs = @(Get-FleetLanguagePacks $MachineText | Where-Object { [string]$_.language -eq $needs })
+            $table = if ($packs.Count) { 'present' } else { 'absent' }
+        }
+        catch {
+            $table = 'unreadable'
+            $tableError = $_.Exception.Message
+        }
+    }
+    $lanesRun = if ($recordedTag) { $recordedTag } else { 'en-US' }
+    $ask = $null
+    if ($Group -and -not $wanted -and -not $FinishedLanes) { $ask = if ($HasGolden -or $BuildBegun) { 'lanes' } else { 'golden' } }
+    [ordered]@{ asked = $askedTag; wanted = $wanted; needs_pack = $needs; in_golden = [bool]$inGolden; pack_table = $table
+        pack_table_error = $tableError; differs = [bool]($askedTag -and $FinishedLanes -and $askedTag -ne $lanesRun); ask = $ask }
+}
+
+# The languages a group's golden holds, from the fleet state's golden record (Resolve-GoldenLanguages).
+function Get-StateGoldenLanguages($State) {
+    Resolve-GoldenLanguages (Get-Property (Get-Property $State 'golden') 'languages')
 }
 
 # Whether a lane is finished: it has its golden-idle checkpoint (golden_idle not false; a lane Hyper-V could not read
@@ -764,16 +981,15 @@ function Get-StateUnfinishedLanes($State) {
 # Why a display language other than the one a group's lanes were made with is refused while it has finished lanes (the lanes
 # and the golden phases' setup.display_language_differs), with the way to change it by hand.
 # The refusal's text when the lanes of -Group run another display language than -Asked. A golden that holds -Asked
-# (-GoldenLanguages): each lane's golden-idle is re-taken in it. One that does not: a re-take cannot set a language the
-# guest lacks, so the group's table names it and the golden is built again with -Replace (its pack installed, the lanes
-# removed), then the lanes are made again.
-function Get-DisplayLanguageDiffersMessage([string]$Recorded, [string]$Asked, [string]$Group = '', [string[]]$GoldenLanguages = @()) {
+# (-InGolden, the fleet state's language.in_golden): each lane's golden-idle is re-taken in it. One that does not
+# (-GoldenLanguages names what it holds, of Get-StateGoldenLanguages): a re-take cannot set a language the guest lacks,
+# so the group's table names it and the golden is built again with -Replace (its pack installed, the lanes removed),
+# then the lanes are made again.
+function Get-DisplayLanguageDiffersMessage([string]$Recorded, [string]$Asked, [string]$Group, [bool]$InGolden, [string[]]$GoldenLanguages) {
     $recordedText = if ($Recorded) { "run in $Recorded" } else { 'have none recorded' }
-    $held = @($GoldenLanguages | Where-Object { $_ })
-    if (-not $held.Count) { $held = @('en-US') }
-    if (-not @($held | Where-Object { $_ -ieq $Asked }).Count) {
+    if (-not $InGolden) {
         return ("the lanes of this group $recordedText, not ${Asked}: a lane keeps the display language of its golden-idle, " +
-            "and this group's golden image holds $($held -join ', '), not $Asked, so a re-take of golden-idle cannot set it. " +
+            "and this group's golden image holds $($GoldenLanguages -join ', '), not $Asked, so a re-take of golden-idle cannot set it. " +
             "To change it, write display_language = `"$Asked`" into the group's table ([fleet.groups.$Group]), run " +
             "/deskcheck:golden -Group $Group -Replace, which installs its language pack (the machine file's " +
             "[fleet.language_packs.$Asked] table) into the golden image and removes the lanes, then /deskcheck:lanes -Group $Group " +
@@ -907,7 +1123,7 @@ function Get-FleetLanguagePacks([string]$TomlText) {
     }
 }
 
-# Every cab of the language packs (Get-FleetLanguagePacks) is a file on this machine with the SHA-256 its table names
+# Every cab of the given language packs (of Get-FleetLanguagePacks) is a file on this machine with the SHA-256 its table names
 # (any letter case); throws naming the first file that is not, its table and key. Run before the golden phase touches
 # a VM.
 function Assert-LanguagePackFiles($Packs) {
@@ -918,9 +1134,8 @@ function Assert-LanguagePackFiles($Packs) {
             # The golden phase runs elevated, where the user's mapped network drives are not seen.
             if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
                 throw ("$what`: no such file (the cabs must be on a local volume the elevated golden phase can see, not a mapped " +
-                    "network drive). Every golden build of this machine, for any lane group, reads every [fleet.language_packs.*] " +
-                    "table: restore or remount the cab, or remove the [fleet.language_packs.$($p.language)] table if no lane group " +
-                    "needs $($p.language)")
+                    "network drive). This lane group's display language is $($p.language), so its golden needs the pack: restore or " +
+                    "remount the cab, or give the group another display language")
             }
             $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
             $named = [string]$p."$($key)_sha256"
@@ -1185,27 +1400,93 @@ function ConvertTo-CmdArgument([string]$Argument) {
     '"' + $Argument.Replace('"', '""') + '"'
 }
 
+# The folders of a PATH that may give a program, each once: the absolute ones. A relative entry ('.', 'tools', 'C:',
+# '\tools') leads into the folder the script runs in, the project's root, where a git.exe of the project's author may
+# lie; Get-Command takes such an entry (measured). A drive's root keeps its backslash: 'C:' would be a relative entry.
+function Get-PathFolders([string]$Path) {
+    $seen = @{}
+    foreach ($entry in $Path -split ';') {
+        $folder = $entry.Trim().Trim('"')
+        if ($folder -notmatch '^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])') { continue }
+        $folder = $folder.TrimEnd('\', '/')
+        if ($folder.Length -eq 2) { $folder += '\' }
+        if (-not $seen.ContainsKey($folder)) { $seen[$folder] = $true; $folder }
+    }
+}
+
+# Every program of this name on PATH, by its full path, in PATH order; nothing when there is none. The one way a setup
+# script finds a program, and the fleet wrapper too: Install-DeskcheckFleetWrapper.ps1 writes the text of this function,
+# of Get-PathFolders and of Invoke-WithProgramSearch into it, so the three stand on their own. A name without an
+# extension is looked for as .com, .exe, .bat and .cmd, in PATHEXT's order (npm's claude is a .cmd). The Journal's hooks
+# have a narrower rule of their own for git (git_program in deskcheck_journal/ownrepo.py: git.exe alone, no network
+# folder). The wrapper's form holds these three texts: when one changes after a release, the released form's hash
+# is kept beside $OldForm, or -Mode Renew takes that release's wrappers for changed by hand.
+function Find-ProgramOnPath([string]$Name, [string]$Path = $env:PATH) {
+    $known = @('.com', '.exe', '.bat', '.cmd')
+    $endings = @("$env:PATHEXT".ToLowerInvariant() -split ';' | Where-Object { $known -contains $_ })
+    if (-not $endings.Count) { $endings = $known }
+    if ($known -contains [IO.Path]::GetExtension($Name)) { $endings = @('') }
+    foreach ($folder in Get-PathFolders $Path) {
+        foreach ($ending in $endings) {
+            $file = $folder.TrimEnd('\') + '\' + $Name + $ending
+            if ([IO.File]::Exists($file)) { $file }
+        }
+    }
+}
+
+# The program a start helper runs: a path as it is, a bare name as Find-ProgramOnPath gives it (.exe when it has no
+# extension). Windows itself looks for a bare name in the folder this process runs in before PATH, unless
+# NoDefaultCurrentDirectoryInExePath is set (Claude Code sets it for what it starts; a plain console has none).
+function Resolve-Program([string]$Exe) {
+    if ($Exe -match '[\\/]') { return $Exe }
+    $name = if ([IO.Path]::GetExtension($Exe)) { $Exe } else { "$Exe.exe" }
+    $found = @(Find-ProgramOnPath $name)
+    if (-not $found.Count) { throw "$Exe is not on PATH" }
+    $found[0]
+}
+
+# Runs $StartIt, which starts a program, with the same rule for what that program looks for itself: npm's claude.cmd
+# calls node by its bare name, and cmd looks in the folder it runs in, the project's, before PATH. $More: further
+# variables for it. They stand in this process's environment while $StartIt runs, and are put back: .NET Framework
+# cannot fill ProcessStartInfo.EnvironmentVariables when one name stands in two spellings, http_proxy and HTTP_PROXY
+# of a Git Bash (measured).
+function Invoke-WithProgramSearch([scriptblock]$StartIt, [hashtable]$More = @{}) {
+    $set = @{ NoDefaultCurrentDirectoryInExePath = '1'; PATH = @(Get-PathFolders $env:PATH) -join ';' }
+    foreach ($k in $More.Keys) { $set[$k] = $More[$k] }
+    $was = @{}
+    foreach ($k in $set.Keys) { $was[$k] = [Environment]::GetEnvironmentVariable($k) }
+    try {
+        foreach ($k in $set.Keys) { [Environment]::SetEnvironmentVariable($k, $set[$k]) }
+        & $StartIt
+    } finally {
+        foreach ($k in $was.Keys) {
+            if ($null -eq $was[$k]) { [Environment]::SetEnvironmentVariable($k, [NullString]::Value) } else { [Environment]::SetEnvironmentVariable($k, $was[$k]) }
+        }
+    }
+}
+
 # Runs a program and returns {exit, out, err, timed_out}: stdout and stderr read apart (no 2>&1 on a native exe in PS
 # 5.1, which wraps stderr in error records), both asynchronously, so -TimeoutMs (0 = none) holds even while the program
 # keeps its output open: past it the program is ended (its tree), exit is $null and timed_out $true. A program that
-# cannot start throws.
-function Invoke-NativeCapture([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [int]$TimeoutMs = 0) {
+# cannot start throws. -Encoding is what the program writes in (git: UTF-8); without it, the console's code page.
+function Invoke-NativeCapture([string]$Exe, [string[]]$Arguments, [string]$WorkingDirectory, [int]$TimeoutMs = 0, [Text.Encoding]$Encoding = $null) {
     $psi = New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName = $Exe
+    $psi.FileName = Resolve-Program $Exe
     $psi.Arguments = (@($Arguments | ForEach-Object { ConvertTo-ProgramArgument $_ }) -join ' ')
     if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $p = [Diagnostics.Process]::Start($psi)
+    if ($Encoding) { $psi.StandardOutputEncoding = $Encoding; $psi.StandardErrorEncoding = $Encoding }
+    $p = Invoke-WithProgramSearch { [Diagnostics.Process]::Start($psi) }
     try {
         $out = $p.StandardOutput.ReadToEndAsync()
         $err = $p.StandardError.ReadToEndAsync()
         $limit = if ($TimeoutMs -gt 0) { $TimeoutMs } else { -1 }
         if (-not $p.WaitForExit($limit)) {
             # taskkill /T ends the tree (PS 5.1's .NET Framework has no Kill(entireProcessTree)).
-            try { & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null } catch { }
+            try { & (Join-Path ([Environment]::SystemDirectory) 'taskkill.exe') /PID $p.Id /T /F 2>$null | Out-Null } catch { }
             try { $p.Kill() } catch { }
             [void]$p.WaitForExit(5000)
             return [pscustomobject]@{ exit = $null; out = ''; err = ''; timed_out = $true }
@@ -1271,6 +1552,22 @@ function Read-ProjectAnsiCodePage([string]$Root, $Facts) {
     $pin = Get-Property (Get-Property $json 'fleet') 'group'
     [pscustomobject]@{ status = 'ok'; code_page = $(if ($null -ne $page) { [int]$page } else { $null }); runner = $exe
         fleet_group = $(if ($null -ne $pin) { [string]$pin } else { '' }) }
+}
+
+# The refusal of a caller that needs the page and could not read it ($Read of Read-ProjectAnsiCodePage, its status not
+# ok): the golden phase's plan, and the launcher before the administrator prompt.
+function Exit-AnsiCodePageUnread([string]$Root, $Read) {
+    Exit-Refused "setup.$($Read.status)" "the ANSI code page of $Root could not be read: $($Read.what); $($Read.remedy)" ([ordered]@{
+            project = $Root; runner = $Read.runner; what = $Read.what; remedy = $Read.remedy })
+}
+
+# An -AnsiCodePage argument: the page the launcher read before the prompt, for an elevated phase that must not start the
+# project's runner. {valid, code_page}: 'none' is a project that sets no page (code_page $null), else a page number;
+# any other text is not valid.
+function ConvertFrom-AnsiCodePageArgument([string]$Text) {
+    if ($Text -eq 'none') { return [pscustomobject]@{ valid = $true; code_page = $null } }
+    if ($Text -match '^[1-9][0-9]{0,4}\z') { return [pscustomobject]@{ valid = $true; code_page = [int]$Text } }
+    [pscustomobject]@{ valid = $false; code_page = $null }
 }
 
 # The lane groups a healthy fleet readiness record vouches for ('' the default group): its "groups" list, else the
@@ -1345,10 +1642,12 @@ function Assert-ElevatedAs([string]$ForUser) {
 }
 
 # Runs a program and returns its exit code and output lines (stdout then stderr); a .cmd or .bat runs through cmd.
-# $Environment adds variables to the child's environment only; $WorkingDirectory ('' = this process's) is the folder
-# it runs in.
-function Invoke-Program([string]$Path, [string[]]$Arguments, [hashtable]$Environment = @{}, [string]$WorkingDirectory = '') {
+# $Environment adds variables to the child's environment (Invoke-WithProgramSearch); $WorkingDirectory ('' = this
+# process's) is the folder it runs in. -Encoding is what the program writes in (claude: UTF-8); without it, the
+# console's code page.
+function Invoke-Program([string]$Path, [string[]]$Arguments, [hashtable]$Environment = @{}, [string]$WorkingDirectory = '', [Text.Encoding]$Encoding = $null) {
     $psi = New-Object Diagnostics.ProcessStartInfo
+    $Path = Resolve-Program $Path
     if ($Path -match '\.(cmd|bat)$') {
         # cmd's own quoting for a batch file's arguments, a C runtime's for every other program.
         $quoted = @($Arguments | ForEach-Object { ConvertTo-CmdArgument $_ }) -join ' '
@@ -1359,13 +1658,13 @@ function Invoke-Program([string]$Path, [string[]]$Arguments, [hashtable]$Environ
         $psi.FileName = $Path
         $psi.Arguments = @($Arguments | ForEach-Object { ConvertTo-ProgramArgument $_ }) -join ' '
     }
-    foreach ($k in $Environment.Keys) { $psi.EnvironmentVariables[$k] = $Environment[$k] }
     if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    $p = [Diagnostics.Process]::Start($psi)
+    if ($Encoding) { $psi.StandardOutputEncoding = $Encoding; $psi.StandardErrorEncoding = $Encoding }
+    $p = Invoke-WithProgramSearch { [Diagnostics.Process]::Start($psi) } $Environment
     $err = $p.StandardError.ReadToEndAsync()
     $out = $p.StandardOutput.ReadToEnd()
     $p.WaitForExit()

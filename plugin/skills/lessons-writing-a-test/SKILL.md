@@ -61,6 +61,8 @@ first two below (when an assertion is judged, and how a case ends): open those t
   `COALESCE`.
 - [Write a fixture against the seed](write-a-fixture-against-the-seed.md) - a local database of the same
   name is not what the run restores.
+- [Keep one case's data in its own fixture](keep-a-cases-data-in-its-own-fixture.md) - rows added to a
+  fixture other suites share change their counts and grids; run every suite that loads it.
 - [Take ids from the database at run time](take-fixture-ids-from-the-database.md) - an owner id or
   document number copied from the demo database fails on a client's copy.
 - [Measure a control with a wrong assertion](measure-a-control-with-a-wrong-assertion.md) - a failing size

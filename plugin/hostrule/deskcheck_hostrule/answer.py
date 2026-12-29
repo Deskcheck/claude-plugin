@@ -5,7 +5,7 @@ cannot run (no decision, a warning).
 No answer is ever `allow`: `allow` would skip the test author's normal prompt for that command. "No decision" is
 None (no output) or a message without `permissionDecision`, so Claude Code's own permission rules decide."""
 from . import record as R
-from .classify import GUI_KINDS, PROTECTED_KINDS, RUNNER_PROGRAMS, RUNNER_VERBS, base_name, tokens
+from .classify import EXCEPTION_KINDS, GUI_KINDS, PROTECTED_KINDS, RUNNER_PROGRAMS, RUNNER_VERBS, base_name, tokens
 
 # Modes whose sessions show the hook's `ask` prompt (measured 2026-10-20). `auto` asks by
 # ruling. `bypassPermissions` asks too (ruling 2026-11-07): the test author works in it every day, and a deny made them
@@ -24,6 +24,7 @@ DESCRIPTIONS = {
     "uia-dump": "a UIA dump",
     "readiness-record": "a change to the fleet readiness record",
     "plugin-enablement": "disabling the Deskcheck plugin",
+    "hostrule-state": "a change to the host rule's session state",
 }
 RECORD_PARTS = {
     R.HEALTHY: "This machine has a fleet readiness record, so GUI work runs in the fleet VM.",
@@ -36,6 +37,8 @@ ALTERNATIVES = {
     "uia-dump": "Start the application in a lane VM through the fleet instead; to drive a lane by hand, put the steps in a .ps1 and run it there with Invoke-GuiFleetLaneScript -Vm <lane> -Path <script>.ps1.",
     "readiness-record": "The record decides where GUI work runs; only the fleet's own commands update it.",
     "plugin-enablement": "Disabling the Deskcheck plugin switches the host rule off.",
+    "hostrule-state": "The session state holds the record of each exception the test author allows; only the host "
+                      "rule writes it.",
 }
 WHO = "Only the test author can allow this one call, in this prompt; nothing the agent sets grants it."
 NO_JOURNAL = "The exception will not be recorded: this machine does not record the Journal."
@@ -61,16 +64,17 @@ def runner_arguments(judgement):
 
 def reason(judgement, verdict, path, journal_records=True):
     """The reason text of an `ask` or a `deny`, its parts in a fixed order: the action, the readiness record, the way
-    round, who decides and, for an `ask` where this machine records no Journal, that the exception will not be
-    recorded. A `deny` passes no `journal_records`: its Journal part would concern an exception that cannot be
-    given; answer() ends a deny's text with NO_PROMPT."""
+    round, who decides and, for an `ask` of a kind whose exception is recorded (EXCEPTION_KINDS: the host rule's session
+    state is none) where this machine records no Journal, that the exception will not be recorded. A `deny` passes no
+    `journal_records`: its Journal part would concern an exception that cannot be given; answer() ends a deny's text
+    with NO_PROMPT."""
     parts = ["Deskcheck host rule: %s on this PC." % describe(judgement), RECORD_PARTS[verdict].format(path=path)]
     if judgement.kind in RUNNER_VERBS:
         parts.append("Run it through the fleet instead: deskcheck-fleet.ps1 run %s." % runner_arguments(judgement))
     else:
         parts.append(ALTERNATIVES[judgement.kind])
     parts.append(WHO)
-    if not journal_records:
+    if not journal_records and judgement.kind in EXCEPTION_KINDS:
         parts.append(NO_JOURNAL)
     return " ".join(parts)
 

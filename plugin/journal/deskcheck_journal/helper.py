@@ -11,14 +11,14 @@ default branch (`[journal] default_branch`).
 Contract: journal/README.md. Stdlib only, Python 3.11.
 
     python <module>/cli.py [--worktree <path>] <command> [options]
-    commands: start, record <type>, gap, status, import-runs
+    commands: start, record <type>, gap, status, import-runs, set-aside
 
 `import-runs` reads the GUI fleet's run records (<worktree>/.deskcheck/runs/*.json,
 deskcheck.fleet-run/1) and appends the gui-test-start / gui-test Events the Journal does not hold
 yet; the hooks call it through import_runs_if_changed().
 
 Exit codes: 0 done, 1 internal error, 2 invalid Event (nothing appended), 3 recording off,
-4 recording failed (failure marker set: warn once, keep working), 5 start refused.
+4 recording failed (failure marker set: warn once, keep working), 5 start or set-aside refused.
 Every refusal writes one JSON line to stderr: {"code", "message", "details"}.
 """
 import contextlib
@@ -27,7 +27,7 @@ import io
 import json
 import os
 import re
-import subprocess
+import stat as statmod
 import sys
 import time
 import zlib
@@ -35,6 +35,8 @@ from datetime import datetime
 from pathlib import Path
 
 from . import config as journal_config  # stdlib only
+from . import ownrepo  # stdlib only: the own checkout, and the one git runner
+from . import pathgate  # stdlib only: the gate's root table (anchor)
 # The summaries go to the shared repository: every free text is checked against the module's own
 # machine-path and credential patterns and the project's `[journal.summary] patterns`.
 from . import summary as journal_summary  # stdlib only; it compiles the patterns when a text is first checked
@@ -48,6 +50,7 @@ EXIT = {
     "journal.recording_off": 3,
     "journal.lock_timeout": 4, "journal.unreadable": 4, "journal.write_failed": 4,
     "journal.already_started": 5, "journal.no_branch": 5, "journal.master_branch": 5,
+    "journal.not_landed": 5, "journal.branch_in_use": 5, "journal.other_branch": 5,
     "journal.usage": 2, "journal.internal": 1,
 }
 
@@ -68,6 +71,14 @@ def exit_code_for(code):
     return EXIT.get(code, 1)
 
 
+def known_code(text):
+    """An error code read back from the state folder (a failure marker, a pending warning): one of EXIT's codes, else
+    journal.internal. The folder is outside the repository and the file's text reaches the committed Journal and the
+    Agent's context, so nothing else of it is used."""
+    text = (text or "").strip()
+    return text if text in EXIT else "journal.internal"
+
+
 # -- Event types ------------------------------------------------------------------
 VERDICTS = ["PASS", "FAIL", "UNKNOWN", "NOT RUN"]
 FAILURE_KINDS = ["none", "product", "infrastructure", "refused", "unobserved"]
@@ -86,7 +97,7 @@ ROLES = ["review", "tdd", "debugging", "plan", "implement", "verification", "gui
 # A host GUI action or protected write of the host rule (deskcheck_hostrule.classify): a host-exception's `action`.
 HOST_ACTIONS = ["run", "record", "catalogue", "check", "locate", "conformance", "app-start", "uia-dump", "readiness-record",
                 "plugin-enablement"]
-FULL_HASH = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+FULL_HASH = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 # A fleet run id (deskcheck.fleet-run/1 `run_id`, e.g. 20261002T120447038Z-98ad7207): it names a
 # file, so letters, digits, `.`, `_`, `-` only.
 RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,99}")
@@ -95,11 +106,12 @@ RUN_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,99}")
 FIELD_KIND = {
     "branch": "text", "commit": "hash", "schema": "int", "reason": "text", "kind": "kind",
     "message": "ref", "from": "ref", "verdict": "verdict",
-    "evidence": "text", "outside_agent": "bool", "suite": "text", "queued_at": "time",
+    "evidence": "text", "outside_agent": "bool", "suite": "text", "scope": "text", "queued_at": "time",
     "failure_kind": "failure_kind", "exit_code": "int", "start": "ref", "skill": "text", "role": "role",
     "subagent": "text", "file": "text", "independent": "bool", "reviewer": "text",
     "severity": "severity", "finding": "ref", "human_review_required": "bool", "what": "what",
-    "where": "text", "run": "run", "started_at": "time", "finished_at": "time", "action": "action",
+    "where": "text", "platform": "text", "run": "run", "started_at": "time", "finished_at": "time", "action": "action",
+    "refusal": "refusal",
 }
 # The type a reference must point at (None = any Event).
 REF_TYPE = {"from": None, "message": "developer-message",
@@ -112,6 +124,9 @@ TYPES = {
     "late-start": (O, ["reason"], []),
     "iteration": (R, [], []),
     "self-fix": (R, [], []),
+    # The reported failure, reproduced: the summary is the symptom, `platform` where it showed, `run` the fleet run or
+    # the CI pipeline that shows it.
+    "repro": (R, ["platform", "run"], []),
     "human-intervention": (R, ["kind"], ["message"]),
     "gap": (O, ["from", "reason"], []),
     "build": (O, ["verdict", "evidence"], ["outside_agent"]),
@@ -120,7 +135,7 @@ TYPES = {
     # travel in started_at / finished_at, ts stays the helper's clock.
     "gui-test-start": (O, ["suite", "queued_at"], ["run", "started_at"]),
     "gui-test": (O, ["suite", "verdict", "failure_kind", "evidence"],
-                 ["exit_code", "start", "run", "finished_at"]),
+                 ["scope", "exit_code", "refusal", "start", "run", "finished_at"]),
     "commit": (O, ["commit"], []),
     "skill-start": (O, ["skill"], ["role"]),
     "subagent-start": (O, ["subagent"], []),
@@ -133,14 +148,20 @@ TYPES = {
     "review-complete": (R, ["verdict", "human_review_required"], []),
     "not-applicable": (R, ["what"], []),
     "knowledge-captured": (R, ["where"], []),
+    # The host rule's prompt for a host GUI action, recorded before it is shown: a question, never a use.
+    "host-exception-asked": (R, ["action"], []),
     # A host GUI action the test author allowed in the host rule's prompt; ts is "when".
     "host-exception": (R, ["action"], []),
     "developer-message": (NO, [], []),
     "turn-end": (NO, [], []),
 }
+# The runner's word beside exit code 1: the command names a list, a suite, a case or a database the project does
+# not have, so nothing ran.
+UNKNOWN_NAME = "unknown-name"
 ENUMS = {"kind": KINDS, "verdict": VERDICTS, "failure_kind": FAILURE_KINDS, "severity": SEVERITIES,
-         "what": ["gui-acceptance"], "role": ROLES, "action": HOST_ACTIONS}
-# The gate's exit code -> (verdict, failure_kind); any other code -> UNKNOWN/infra. The gate does not
+         "what": ["gui-acceptance"], "role": ROLES, "action": HOST_ACTIONS, "refusal": [UNKNOWN_NAME]}
+# The gate's exit code -> (verdict, failure_kind); any other code -> UNKNOWN/infra, so also 6 (the environment cut
+# the run) and 7 (a wrong build), which say nothing about the product. The gate does not
 # record itself: import-runs reads the code from its run record.
 EXIT_CODE_VERDICT = {0: ("PASS", "none"), 1: ("FAIL", "product"),
                      70: ("UNKNOWN", "infrastructure"), 71: ("NOT RUN", "refused")}
@@ -151,7 +172,31 @@ EXIT_CODE_VERDICT = {0: ("PASS", "none"), 1: ("FAIL", "product"),
 # Developer's IDE build (`build --outside-agent true`) is the one an agent records by hand.
 VERDICT_OWNER = {"gui-test-start": "gui-runner", "gui-test": "gui-runner",
                  "build": "hook:telemetry_facts", "unit-test": "hook:telemetry_facts",
-                 "host-exception": "hook:hostrule"}
+                 "host-exception": "hook:hostrule", "host-exception-asked": "hook:hostrule"}
+# Two plugin copies run every hook twice: one Event of each of these types per tool call (its `tool_use_id`).
+ONCE_PER_CALL = ("host-exception-asked", "host-exception")
+
+
+# Where a hook's Event came from: optional on every type, last in the line. Only the hooks give them (record's
+# `origin`, from call.Call.origin), never the command line. Tokens, so none can hold a path or a text.
+ORIGIN = {
+    "session_id": re.compile(r"[0-9A-Za-z_-]{1,100}"),
+    "tool_use_id": re.compile(r"[0-9A-Za-z_-]{1,100}"),
+    # No ARN (Bedrock's names the AWS account) and no run of 12 digits, an AWS account's number.
+    "model": re.compile(r"(?!.*(?:[Aa][Rr][Nn]:|[0-9]{12}))[0-9A-Za-z_.:@\[\]-]{1,100}"),
+    "effort": re.compile(r"[A-Za-z]{1,100}"),
+    "cli_version": re.compile(r"(?=.{1,100}\Z)[0-9]+(?:\.[0-9]+)+(?:-[0-9A-Za-z.]+)?"),
+}
+
+
+def origin_fields(values, extra=()):
+    """The ORIGIN fields among `values` whose value is one and holds none of the summary patterns (the module's own and
+    `extra`, the project's): absent means unknown, and a bad value never costs the Event, so it is left out without a
+    word."""
+    values = values if isinstance(values, dict) else {}
+    return {field: values[field] for field, form in ORIGIN.items()
+            if isinstance(values.get(field), str) and form.fullmatch(values[field])
+            and not journal_summary.first_hit(values[field], extra)}
 
 
 def owned(event):
@@ -161,7 +206,35 @@ def owned(event):
         (event.get("type") == "build" and event.get("outside_agent") is True)
 
 
-def verdict_for_exit_code(code):
+# The suite the fleet's Get-GuiFleetSuite names for a command that is no `run`: a capture, a check, a conformance run.
+NO_TEST_RUN = "unknown"
+
+
+def runs_tests(event):
+    """The GUI run's Event is of a run of tests, not of a capture, a check or a conformance run."""
+    return event.get("suite") != NO_TEST_RUN
+
+
+def product_verdict(event):
+    """The Event is a GUI run that says PASS or FAIL about the product: the one place of that rule."""
+    return event.get("type") == "gui-test" and runs_tests(event) and owned(event) \
+        and event.get("verdict") in ("PASS", "FAIL")
+
+
+def gui_decisions(events):
+    """The Events that decide GUI acceptance: a GUI run with a product verdict, and a `not-applicable` for it."""
+    return [e for e in events if product_verdict(e) or (
+        owned(e) and e.get("type") == "not-applicable" and e.get("what") == "gui-acceptance")]
+
+
+def ran_nothing(code, refusal):
+    """Whether the runner said that the command names something the project does not have; any other word is no such answer."""
+    return code == 1 and refusal == UNKNOWN_NAME
+
+
+def verdict_for_exit_code(code, refusal=None):
+    if ran_nothing(code, refusal):
+        return "NOT RUN", "refused"
     return EXIT_CODE_VERDICT.get(code, ("UNKNOWN", "infrastructure"))
 
 
@@ -181,7 +254,8 @@ def _check_text(field, value, type_, extra=()):
     if name:
         # Name the pattern only: echoing the match would leak what the check exists to stop.
         raise TelemetryError("journal.summary_rejected",
-                             "%s of %s holds a %s; summarise without it" % (field, type_, name),
+                             "%s of %s holds %s %s; summarise without it"
+                             % (field, type_, "an" if name[0] in "aeio" else "a", name),
                              {"field": field, "pattern": name})
 
 
@@ -290,7 +364,7 @@ def _validate(type_, agent, summary, events, fields, extra=()):
                               "allowed_fields": _allowed_fields(type_)})
     if type_ == "gui-test" and "exit_code" in fields and "verdict" not in fields:
         code = _coerce("exit_code", fields["exit_code"], type_, extra)
-        fields["verdict"], derived_kind = verdict_for_exit_code(code)
+        fields["verdict"], derived_kind = verdict_for_exit_code(code, fields.get("refusal"))
         fields.setdefault("failure_kind", derived_kind)
     for field in required:
         if field not in fields:
@@ -301,6 +375,9 @@ def _validate(type_, agent, summary, events, fields, extra=()):
                              {"field": "summary", "type": type_, "required": _required(type_)})
     if summary is not None:
         _check_text("summary", summary, type_, extra)
+    if type_ == "repro":
+        # The one run id typed by hand: a token fits its characters. Before its format check, which echoes the value.
+        _check_text("run", fields["run"], type_, extra)
     event = {"type": type_, "agent": agent}
     if summary is not None:
         event["summary"] = summary
@@ -313,12 +390,13 @@ def _validate(type_, agent, summary, events, fields, extra=()):
                            type_, VERDICT_OWNER[type_],
                            "; the Developer's own build: --outside-agent true"
                            if type_ == "build" else ""))
-    if type_ == "gui-test" and "exit_code" in event and \
-            verdict_for_exit_code(event["exit_code"])[0] != event["verdict"]:
-        raise _invalid("verdict", event["verdict"], [verdict_for_exit_code(event["exit_code"])[0]],
-                       "exit code %d means %s, not %s" % (
-                           event["exit_code"], verdict_for_exit_code(event["exit_code"])[0],
-                           event["verdict"]))
+    if type_ == "gui-test" and "refusal" in event and not ran_nothing(event.get("exit_code"), event["refusal"]):
+        raise _invalid("refusal", event["refusal"], "only with exit code 1")
+    if type_ == "gui-test" and "exit_code" in event:
+        meant = verdict_for_exit_code(event["exit_code"], event.get("refusal"))[0]
+        if meant != event["verdict"]:
+            raise _invalid("verdict", event["verdict"], [meant],
+                           "exit code %d means %s, not %s" % (event["exit_code"], meant, event["verdict"]))
     if type_ == "gui-test":
         good = PAIRING[event["verdict"]]
         if event["failure_kind"] not in good:
@@ -339,14 +417,11 @@ def _validate(type_, agent, summary, events, fields, extra=()):
 
 # -- branch and Journal path --------------------------------------------------
 def _git(worktree, *args):
-    try:
-        proc = subprocess.run(["git", "-C", str(worktree or os.getcwd())] + list(args),
-                              capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    return proc.stdout.decode("utf-8", "replace")
+    """git's stdout in the own checkout of `worktree` (ownrepo.git_out: git dir and work tree named, core.fsmonitor
+    off; without CLAUDE_PROJECT_DIR the checkout stands for the project), or None when it fails or is not own. The
+    helper starts no process itself: this is its one door to ownrepo."""
+    folder = str(worktree or os.getcwd())
+    return ownrepo.git_out(ownrepo.repo_root(folder) or folder, *args, base=folder)
 
 
 # A hook is one short process that asked git the same question three times per Event (~40 ms a
@@ -403,59 +478,28 @@ def branch_and_root(worktree=None):
     return result
 
 
-_UNSETTLED = object()
-_HEAD_REF = "ref: refs/heads/"
-
-
-def _disk_branch_and_root(worktree):
-    """(branch, root) from `.git` and HEAD alone (a git spawn is the tail of the hook
-    latency); _UNSETTLED where only git can tell (GIT_DIR, inside a git dir, odd files)."""
-    if any(os.environ.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES")):
-        return _UNSETTLED
-    folder = os.path.abspath(str(worktree or os.getcwd()))
-    while True:
-        if os.path.basename(folder).lower() == ".git":
-            return _UNSETTLED
-        dot = os.path.join(folder, ".git")
-        if os.path.exists(dot):
-            break
-        parent = os.path.dirname(folder)
-        if parent == folder:
-            return _UNSETTLED
-        folder = parent
-    try:
-        if os.path.isfile(dot):  # a linked worktree or submodule: `gitdir: <path>`
-            with open(dot, encoding="utf-8") as fh:
-                line = fh.read().strip()
-            if not line.startswith("gitdir:"):
-                return _UNSETTLED
-            dot = os.path.join(folder, line[len("gitdir:"):].strip())
-        with open(os.path.join(dot, "HEAD"), encoding="utf-8") as fh:
-            head = fh.read().strip()
-    except (OSError, UnicodeDecodeError):
-        return _UNSETTLED
-    root = folder.replace("\\", "/")
-    if head.startswith(_HEAD_REF) and len(head) > len(_HEAD_REF):
-        return head[len(_HEAD_REF):], root
-    if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head):
-        return None, root
-    return _UNSETTLED
-
-
 def _branch_and_root(worktree):
-    disk = _disk_branch_and_root(worktree)
-    if disk is not _UNSETTLED:
-        return disk
-    out = _git(worktree, "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD")
-    if not out:
+    """(branch, root) of the own checkout at or above `worktree` (ownrepo: the project's checkout or another worktree
+    of its repository, decided from the owning side; without CLAUDE_PROJECT_DIR the checkout itself stands for the
+    project), from its HEAD file - a git process only where the file cannot tell (a reftable repository). A checkout
+    that is not own: (None, None) - the helper does nothing there."""
+    folder = str(worktree or os.getcwd())
+    root = ownrepo.repo_root(folder)
+    own = ownrepo.checkout(root, base=root) if root else None
+    if own is None:
         return None, None
-    lines = out.splitlines()
-    if len(lines) < 2:
-        return None, None
-    root, branch = lines[0].strip(), lines[1].strip()
-    if not branch or branch == "HEAD":
-        return None, root
-    return branch, root
+    shown = own.root.replace("\\", "/")
+    head = ownrepo.head(own) or ""
+    inside = any(pathgate.relative(folder, d) is not None for d in (own.gitdir, own.common))
+    settled = not inside and not any(os.environ.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"))
+    if settled and ownrepo.head_branch(head):
+        return ownrepo.head_branch(head), shown
+    if settled and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", head):
+        return None, shown
+    # Where the files do not settle it (a reftable's HEAD, an odd HEAD, a folder inside the git dir, a GIT_* variable
+    # the developer set), git answers - in the own checkout, its git dir named, so the variables change nothing
+    branch = (_git(own.root, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+    return (branch if branch and branch != "HEAD" else None), shown
 
 
 def file_name(branch):
@@ -468,6 +512,33 @@ def journal_path(worktree=None):
     if folder is None:
         return None
     return Path(root, *folder, file_name(branch) + ".jsonl")
+
+
+def journal_bytes(worktree=None):
+    """The bytes of the branch's Journal in the own checkout of `worktree`, or None (no Journal, not readable)."""
+    path = journal_path(worktree)
+    try:
+        return path.read_bytes() if path is not None else None
+    except OSError:
+        return None
+
+
+def asked_action(worktree, call_id):
+    """The `action` of the host rule's question (`host-exception-asked`) that the Journal of `worktree` holds for the
+    tool call `call_id`, or None. A line of another writer is no question."""
+    if not isinstance(call_id, str) or not ORIGIN["tool_use_id"].fullmatch(call_id):
+        return None
+    for line in (journal_bytes(worktree) or b"").split(b"\n"):
+        if b'"host-exception-asked"' not in line or call_id.encode("ascii") not in line:
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "host-exception-asked" and owned(event) \
+                and event.get("tool_use_id") == call_id and event.get("action") in HOST_ACTIONS:
+            return event["action"]
+    return None
 
 
 def record_enabled(worktree=None):
@@ -487,6 +558,18 @@ def recording_on(worktree=None):
     try:
         journal = Journal(worktree)
         return bool(journal.branch) and journal.record_enabled() and journal.present()
+    except Exception:
+        return False
+
+
+def records_nothing(worktree):
+    """The checkout is on a branch and is known to record nothing there (off_reason): `[journal] record` is off, the
+    project has not opted in, or the branch has no Journal. Not the opposite of recording_on: a detached HEAD (a rebase
+    that stopped) and settings or an index that cannot be read say nothing about it, so False."""
+    try:
+        journal = Journal(worktree)
+        return bool(journal.branch) and not journal.unresolved and \
+            journal.off_reason() in ("record_off", "not_opted_in", "no_journal")
     except Exception:
         return False
 
@@ -514,18 +597,29 @@ def is_default_branch(root, branch):
     return bool(branch) and bool(root) and branch.lower() == default_branch(root).lower()
 
 
+def landing_ref(root):
+    """Where the checkout's work lands, as a full ref: origin's copy of the default branch, or the local one in a
+    repository without it; None when there is neither. The one copy of the rule (has_work, set-aside). A git that fails
+    raises journal.unreadable: it is no missing ref. Case does not count, as in is_default_branch()."""
+    base = default_branch(root)
+    refs = ("refs/remotes/origin/" + base, "refs/heads/" + base)
+    listed = _git(root, "for-each-ref", "--ignore-case", "--format=%(refname)", *refs)
+    if listed is None:
+        raise TelemetryError("journal.unreadable", "git cannot say where %s is" % base)
+    found = listed.split("\n")
+    return next((ref for wanted in refs for ref in sorted(found, key=lambda name: name != wanted)
+                 if ref.lower() == wanted.lower()), None)
+
+
 def _find_default_branch(root):
     """The default branch when `[journal] default_branch` is unset: origin/HEAD's branch, else main when a local or
     origin branch `main` exists (a loose ref or packed-refs), else master. A reftable repository has no ref files: git
     answers there."""
-    try:
-        common = git_common_dir(root)
-    except OSError:
-        common = None
-    if common is None:
+    own = ownrepo.checkout(ownrepo.repo_root(str(root)), base=str(root))
+    if own is None:
         return "master"
-    common = Path(common)
-    if (common / "reftable").is_dir():
+    common = own.common
+    if pathgate.isdir(os.path.join(common, "reftable")):
         head = (_git(root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") or "").strip()
         if head.startswith(_ORIGIN) and len(head) > len(_ORIGIN):
             return head[len(_ORIGIN):]
@@ -533,7 +627,8 @@ def _find_default_branch(root):
             return "main"
         return "master"
     try:
-        head = (common / "refs" / "remotes" / "origin" / "HEAD").read_text(encoding="utf-8").strip()
+        head = pathgate.read_text(os.path.join(common, "refs", "remotes", "origin", "HEAD"), ownrepo.GIT_LIMIT,
+                                  errors="strict").strip()
     except (OSError, UnicodeDecodeError):
         head = ""
     if head.startswith("ref: " + _ORIGIN) and len(head) > len("ref: " + _ORIGIN):
@@ -544,13 +639,13 @@ def _find_default_branch(root):
 
 
 def _ref_exists(common, ref):
-    if (common / ref).is_file():
+    if pathgate.isfile(os.path.join(common, *ref.split("/"))):
         return True
     try:
-        with open(common / "packed-refs", encoding="utf-8", errors="replace") as fh:
-            return any(line.rstrip("\r\n").endswith(" " + ref) for line in fh if not line.startswith(("#", "^")))
+        text = pathgate.read_text(os.path.join(common, "packed-refs"), PACKED_REFS_LIMIT)
     except OSError:
         return False
+    return any(line.rstrip("\r").endswith(" " + ref) for line in text.split("\n") if not line.startswith(("#", "^")))
 
 
 # -- the backstop: a shadow copy outside the worktree -------------------------------------
@@ -563,25 +658,6 @@ SHADOW_LOG = "shadow-migration.log"
 # Journal path -> (size, mtime) of Journal and shadow when repair() last found them equal: a hook
 # repairs twice (backstop, then record), and the second full read is half its file time.
 _CLEAN = {}
-
-
-def git_common_dir(root):
-    """The git dir all worktrees of `root` share, read from the files (no git process)."""
-    dot = Path(root, ".git")
-    if dot.is_dir():
-        return dot
-    text = dot.read_text(encoding="utf-8", errors="replace").strip()
-    if not text.startswith("gitdir:"):
-        return None
-    gitdir = Path(text[len("gitdir:"):].strip())
-    if not gitdir.is_absolute():
-        gitdir = Path(root, gitdir)
-    try:
-        common = (gitdir / "commondir").read_text(encoding="utf-8").strip()
-    except OSError:
-        return gitdir
-    common = Path(common)
-    return common if common.is_absolute() else (gitdir / common).resolve()
 
 
 # -- the write path ----------------------------------------------------------------
@@ -598,7 +674,9 @@ RECORD_TYPES = [t for t in TYPES if t not in ("feature-start", "late-start")]
 
 def state_dir():
     """Where failure markers live: outside the repository - the Journal's one state folder
-    (journal_config.state_dir: DESKCHECK_JOURNAL_STATE_DIR, else %TEMP%\\deskcheck-journal)."""
+    (journal_config.state_dir, pathgate's rule: DESKCHECK_JOURNAL_STATE_DIR, else deskcheck-journal in the temp folder
+    while that folder is private to the user, else deskcheck-journal-state in the user's cache folder while that one is,
+    else pathgate.NO_FOLDER, where every write fails)."""
     return Path(journal_config.state_dir())
 
 
@@ -607,25 +685,69 @@ def state_dir():
 PREFIX = re.compile(r'\{"id": (\d+), "ts": "[^"\\]*", "type": "([a-z-]+)"')
 
 
+AUTOSTART_REFUSED = ".autostart-refused"  # beside the failure marker: auto_start was refused on this branch
+
+
+def _legacy_marker_keys(root):
+    """The keys a failure marker was named by before pathgate.key(): the SHA-1 (eight hex digits) of the checkout's
+    resolved path (os.path.realpath, as the last release named it: a junction or an 8.3 spelling of the project gave
+    the long path's name) and of its text. Computed only to find a file named the old way, until the legacy names are
+    removed; the root is an own checkout the gate let through first. Never raises."""
+    texts = [pathgate.text_key(root)]
+    try:
+        texts.insert(0, os.path.normcase(os.path.realpath(pathgate.check(root))))
+    except (OSError, ValueError):
+        pass
+    return sorted({hashlib.sha1(t.encode("utf-8")).hexdigest()[:8] for t in texts})
+
+
+def _upgrade_markers(marker, legacy):
+    """The failure marker and the autostart-refused marker of a release before pathgate.key() were named by the
+    checkout's resolved path (each of `legacy`, see _legacy_marker_keys): read once where the new name is absent,
+    then removed. Never raises."""
+    for old_marker in legacy:
+        for new, old in ((marker, old_marker),
+                         (marker.with_suffix(AUTOSTART_REFUSED), old_marker.with_suffix(AUTOSTART_REFUSED))):
+            try:
+                if new == old or not old.is_file():
+                    continue
+                if not new.is_file():
+                    new.write_text(old.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+                old.unlink()
+            except (OSError, ValueError):
+                pass
+
+
 class Journal:
-    """The current branch's Journal and its sidecars; branch None on detached HEAD/outside git.
+    """The current branch's Journal and its sidecars; branch None on detached HEAD/outside git. `branch`: that branch's
+    in the checkout of `worktree` instead, whatever is checked out there (set-aside).
     `unresolved`: the [journal] config could not be resolved and no good one came before it - no
     path and no shadow, so nothing is recorded, restored or started. `inert`: the
     checkout has not opted in (no [journal] table of its own) - the same, and nothing at all is
     written for it: its own hooks, or none, keep whatever it holds."""
 
-    def __init__(self, worktree=None):
+    def __init__(self, worktree=None, branch=None):
         self.branch, self.root = branch_and_root(worktree)
+        if branch and self.root:
+            self.branch = branch
+        # A checkout that is not own (ownrepo: another repository, a fake worktree): the helper writes nothing there
+        # and runs no git; its root is kept only to say why (blocked_reason)
+        folder = str(worktree or os.getcwd())
+        self.foreign = ownrepo.repo_root(folder) if self.root is None else None
+        # a folder the gate refuses (named through a link off the project's spelling): it may be an own checkout in
+        # another spelling, but nothing is read there, so it is not own either
+        self.refused = self.root is None and not pathgate.local(folder)
         self.path = self.rel = self.shadow = None  # detached HEAD: no shadow either
         self.legacy = ()
         self.unresolved = self.inert = False
         self.config = config = settings(self.root) if self.root else None
         if self.branch:
             name = file_name(self.branch)
-            # keyed by the checkout too: one clone's failure is no gap in another
-            where = hashlib.sha1(os.path.normcase(os.path.realpath(self.root))
-                                 .encode("utf-8")).hexdigest()[:8]
-            self.marker = state_dir() / ("%s-%s.failed" % (name, where))
+            # keyed by the checkout too: one clone's failure is no gap in another; by pathgate.key(), so two
+            # spellings of one checkout (a junction, an 8.3 name) share the marker
+            self.marker = state_dir() / ("%s-%s.failed" % (name, pathgate.key(self.root)))
+            _upgrade_markers(self.marker, [state_dir() / ("%s-%s.failed" % (name, old))
+                                           for old in _legacy_marker_keys(self.root)])
             folder = journal_config.journal_parts(config)
             if folder is None:
                 if config["paths_known"]:
@@ -636,10 +758,8 @@ class Journal:
             self.rel = "/".join(folder + (name + ".jsonl",))
             self.path = Path(self.root, *folder, name + ".jsonl")
             self.lock_path = self.path.with_name(name + ".lock.local")
-            try:
-                common = git_common_dir(self.root)
-            except OSError:
-                common = None
+            own = ownrepo.checkout(ownrepo.repo_root(self.root), base=self.root)
+            common = Path(own.common) if own is not None else None
             if common:
                 self.shadow = common / config["shadow_dir"] / (name + ".jsonl")
                 self.legacy = tuple(common / old / (name + ".jsonl")
@@ -653,11 +773,28 @@ class Journal:
     def blocked_reason(self):
         """Why this machine records nothing here, whatever Journal the branch has, or None: `no_config` - the settings
         cannot be read and no good ones came before, said only where the local files ask to record, else
-        `record_off`; `not_opted_in`; `record_off` - this machine does not record here."""
-        if self.unresolved:
+        `record_off`; `not_opted_in`; `record_unknown` - the project root's deskcheck.local.toml sets `record` and the
+        repository's index cannot be read to tell whether the repository brings that file (a split or sparse index,
+        say), and the machine's own `record` gives another answer, or the machine's file has to answer and its `record`
+        cannot be read, so nothing records (also where the settings cannot be read); `record_off` - this machine does
+        not record here; `not_own` - a checkout that is not the project's own (its files read only: `not_opted_in` where
+        it has not opted in), or a folder the gate refuses (named through a link off the project's spelling)."""
+        if self.refused:
+            return "not_own"
+        if self.foreign:
+            try:
+                opted = settings(self.foreign)["opted_in"]
+            except Exception:
+                opted = True
+            return "not_own" if opted else "not_opted_in"
+        if self.unresolved:  # settings that cannot be read do not hide an index that cannot be read
+            if journal_config.record_unknown(self.root):
+                return "record_unknown"
             return "no_config" if journal_config.wants_record(self.root) else "record_off"
         if self.inert:
             return "not_opted_in"
+        if self.config and self.config.get("record_unknown") is True:
+            return "record_unknown"
         return None if self.record_enabled() else "record_off"
 
     def off_reason(self):
@@ -692,8 +829,7 @@ class Journal:
                     os.replace(old, self.shadow)
                     continue
                 stat = old.stat()
-                seen = state_dir() / ("shadow-kept-%08x.json" % zlib.crc32(
-                    os.path.normcase(str(old)).encode("utf-8")))
+                seen = state_dir() / ("shadow-kept-%s.json" % pathgate.key(old))
                 stamp = [stat.st_size, stat.st_mtime_ns]
                 try:
                     if json.loads(seen.read_text(encoding="utf-8")) == stamp:
@@ -786,7 +922,8 @@ class Journal:
         """Under the lock: restore the Journal from the shadow when it is missing, shorter, changed
         or grown by anything but the next Events; -> 'missing' | 'cut' | 'changed' | 'torn' |
         None. A Journal without a trusted shadow seeds it; one that grew by the next Events (a
-        pull) is kept and the shadow follows."""
+        pull, or the helper's own written while the shadow could not follow) is kept and the shadow follows. Who wrote
+        such Events is not judged: the backstop restores loss only (README, Blind spots)."""
         if self.shadow is None:
             return None
         stamp = self._stamp()
@@ -855,7 +992,7 @@ class Journal:
             raise self._unreadable("cannot be read") from None
         self.gui_results = set()  # the gui-test-start ids that already have a verdict
         # The Events parsed, in Journal order: the first (the run import's late-start check), every
-        # gui-test-start and gui-test (the run import dedupes on them) and the last line.
+        # gui-test-start and gui-test (the run import dedupes on them), those of ONCE_PER_CALL and the last line.
         self.parsed = []
         if not data:
             return {}, 0, None
@@ -865,7 +1002,7 @@ class Journal:
         events, last, parsed = {}, None, []
         for number, line in enumerate(lines):
             fast = PREFIX.match(line) if 0 < number < len(lines) - 1 else None
-            if fast and fast.group(2) not in ("gui-test", "gui-test-start"):  # No JSON parse
+            if fast and fast.group(2) not in ("gui-test", "gui-test-start") + ONCE_PER_CALL:  # No JSON parse
                 events[int(fast.group(1))] = fast.group(2)
                 continue
             try:
@@ -948,7 +1085,7 @@ class Journal:
 
     def pending_gap(self):
         try:
-            return self.marker.read_text(encoding="utf-8").strip() or "journal.internal"
+            return known_code(self.marker.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             return None
 
@@ -1005,6 +1142,13 @@ def _recording_off(journal, reason):
 def append_event(type_, agent, summary=None, worktree=None, **fields):
     """Validate, lock, add a pending gap, append with the next id and the current time.
     Returns {"id", "type", "ts"[, "gap_id"]}; raises TelemetryError."""
+    return _append_event(type_, agent, summary, worktree, fields)
+
+
+def _append_event(type_, agent, summary, worktree, fields, origin=None, unless=None):
+    """append_event() with `origin`, where a hook's Event came from (origin_fields), and `unless`, asked under the
+    lock: true means the Journal already has what the Event says, nothing is written and the id is None. Apart from
+    `fields`, a dict: a field the CLI passes can never become one of them."""
     if type_ in TYPES and type_ not in RECORD_TYPES:
         raise _invalid("type", type_, RECORD_TYPES, "%s is written by start only" % type_)
     journal = Journal(worktree)  # its settings hold the project's summary patterns; an invalid Event exits 2 first
@@ -1018,11 +1162,18 @@ def append_event(type_, agent, summary=None, worktree=None, **fields):
             restored = _restore(journal, "a Journal write")
             events, last_id, last_ts = journal.read()
             _validate(type_, agent, summary, events, fields, extra)
+            if unless is not None and unless():
+                return {"id": None}
             if type_ == "gui-test" and event.get("start") in journal.gui_results:
                 # `start` is the dedupe key of a run's verdict
                 raise TelemetryError("journal.duplicate_result",
                                      "gui-test-start %s already has a verdict" % event["start"],
                                      {"field": "start", "id": event["start"]})
+            where = origin_fields(origin, extra)
+            if type_ in ONCE_PER_CALL and where.get("tool_use_id"):
+                for e in journal.parsed:  # the other plugin copy's hook was first: its Event stands
+                    if e.get("type") == type_ and e.get("tool_use_id") == where["tool_use_id"] and owned(e):
+                        return {"id": e["id"], "type": type_, "ts": e.get("ts")}
             lines, result = [], {}
             reason = journal.pending_gap()
             if reason:
@@ -1032,7 +1183,7 @@ def append_event(type_, agent, summary=None, worktree=None, **fields):
                 lines.append(gap)
                 result["gap_id"] = last_id
             ts = _now(last_ts)
-            lines.append(dict({"id": last_id + 1, "ts": ts}, **event))
+            lines.append(dict({"id": last_id + 1, "ts": ts}, **event, **where))
             journal.append(lines)
             if reason:
                 try:
@@ -1048,10 +1199,14 @@ def append_event(type_, agent, summary=None, worktree=None, **fields):
     return dict({"id": last_id + 1, "type": type_, "ts": ts}, **result)
 
 
+def plain(data):
+    """A Journal's bytes without what a checkout adds (a BOM, CRLF line ends): it holds the same Journal."""
+    data = data[3:] if data.startswith(b"\xef\xbb\xbf") else data
+    return data.replace(b"\r\n", b"\n")
+
+
 def _first_line(data):
-    """A Journal's first line, without a BOM or a CR: a checkout with CRLF line ends holds the same Journal."""
-    line = data.split(b"\n", 1)[0].rstrip(b"\r")
-    return line[3:] if line.startswith(b"\xef\xbb\xbf") else line
+    return plain(data.split(b"\n", 1)[0] + b"\n")[:-1]
 
 
 def _log_shadow_migration(journal, old, what):
@@ -1099,9 +1254,11 @@ def backstop(worktree=None, cause=None):
         raise
 
 
-def record(type_, agent, summary=None, worktree=None, **fields):
-    """Module API for the hooks: the new Event's id."""
-    return append_event(type_, agent, summary, worktree, **fields)["id"]
+def record(type_, agent, summary=None, worktree=None, origin=None, unless=None, **fields):
+    """Module API for the hooks: the new Event's id, or that of the one that stands (ONCE_PER_CALL). `origin`: the
+    call's session_id, tool_use_id, model, effort and cli_version (call.Call.origin). `unless`: a question asked under
+    the Journal's lock; true records nothing (None)."""
+    return _append_event(type_, agent, summary, worktree, fields, origin, unless)["id"]
 
 
 # -- the fleet's run records ----------------------------------------
@@ -1110,7 +1267,9 @@ def record(type_, agent, summary=None, worktree=None, **fields):
 # (state finished) per run, both with `run` = the record's run_id - the key that dedupes them
 # against a run the gate recorded itself and against a second import. ts stays the import time;
 # the fleet's times travel in queued_at / started_at / finished_at.
-RUNS_DIR = (".deskcheck", "runs")
+RUNS_DIR = journal_config.RUNS_DIR
+RUN_RECORD_LIMIT = 1 << 20  # a run record is a few hundred bytes: a larger file is no record
+PACKED_REFS_LIMIT = 256 << 20  # as gitfiles.MAX_FILE: a larger packed-refs cannot be read
 RUN_SCHEMA = "deskcheck.fleet-run/1"
 RUN_STATES = ("queued", "started", "finished")
 RUN_AGENT = "gui-runner"  # the gate's own agent: an imported run reads as one recorded directly
@@ -1171,14 +1330,13 @@ def read_run_records(root, names=None):
     folder = os.path.join(str(root), *RUNS_DIR)
     if names is None:
         try:
-            names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
-        except OSError:
+            names = sorted(n for n in pathgate.listdir(folder) if n.endswith(".json"))
+        except OSError:  # pathgate.Refused too: a runs folder behind a link is no records
             return [], {}
     records, bad = [], {}
     for name in names:
         try:
-            with open(os.path.join(folder, name), "rb") as fh:
-                data = fh.read()
+            data = pathgate.read_bytes(os.path.join(folder, name), RUN_RECORD_LIMIT)
             records.append(parse_run_record(name, data))
         except OSError:  # gone or locked mid-replace (the fleet writes a temp file, then moves it)
             bad[name] = RunRecordError("cannot be read", retry=True)
@@ -1199,6 +1357,47 @@ def _run_suite(suite, extra=()):
     except TelemetryError:
         return UNRECORDABLE_SUITE
     return suite
+
+
+UNRECORDABLE_SCOPE = "scope text not recordable"
+# Options of `run` that change how the same tests are run, not which: each with one value.
+SAME_CONTENT_OPTIONS = ("--retry", "--pace", "--build-marker")
+# `run <list>`: a suite of the same name (`run suite enrolled`) is recorded under it too
+RUN_LISTS = ("enrolled", "regression", "list")
+_WORD = re.compile(r"""'(?:[^']|'')*'|"[^"]*"|[^\s,]+""")
+
+
+def _run_scope(rec, extra=()):
+    """What the record's `arguments` say of the content run beyond its suite, or None: `--shard 1/2`, the name of a
+    `run list`, `--database A`. Two runs of one suite with another scope ran other tests, so neither stands for the
+    other. Arguments that do not read as a run of the record's suite are kept whole."""
+    text = rec.get("arguments")
+    if text is None or rec["suite"] == NO_TEST_RUN:
+        return None
+    if not isinstance(text, str):
+        return UNRECORDABLE_SCOPE
+    # 'run,enrolled' and "run 'enrolled'" are `run enrolled`; quotes stay where they hold a word together
+    words = [w[1:-1] if re.fullmatch(r"""(['"])[^\s,'"]+\1""", w) else w for w in _WORD.findall(text)]
+    verb, kind = [w.lower() for w in words[:2]] if len(words) > 1 else ("", "")
+    named = 3 if kind in ("suite", "case") and len(words) > 2 else 2
+    if verb == "run" and rec["suite"] == ("case:" if kind == "case" and named == 3 else "") + \
+            re.sub(r"""^(['"])(.*)\1$""", r"\2", words[named - 1]):
+        words = (["suite"] if kind == "suite" and named == 3 and rec["suite"] in RUN_LISTS else []) + words[named:]
+        for option in SAME_CONTENT_OPTIONS:
+            while option in words:
+                at = words.index(option)
+                del words[at:at + 2]
+        if words[-2:] == ["--shard", "1/1"]:  # the whole list, as a gate on one lane runs it
+            del words[-2:]
+    if not words:
+        return None
+    scope = " ".join(words)
+    try:
+        for form in (scope, scope.replace("''", "'")):  # the fleet doubles the apostrophe of a quoted word
+            _check_text("scope", form, "gui-test", extra)
+    except TelemetryError:
+        return UNRECORDABLE_SCOPE
+    return scope
 
 
 def plan_runs(records, branch, events, extra=()):
@@ -1244,6 +1443,11 @@ def plan_runs(records, branch, events, extra=()):
                     if rec.get("started_at") else "refused before lease")
                 fields = {"suite": _run_suite(rec["suite"], extra), "exit_code": rec["exit_code"],
                           "evidence": evidence, "run": run, "finished_at": rec["finished_at"]}
+                if ran_nothing(rec["exit_code"], rec.get("refusal")):
+                    fields["refusal"] = UNKNOWN_NAME
+                scope = _run_scope(rec, extra)
+                if scope:
+                    fields["scope"] = scope
                 _validate("gui-test", RUN_AGENT, None, None, fields, extra)
                 mine.append(("gui-test", fields, run, start))
         except TelemetryError as err:
@@ -1338,17 +1542,25 @@ def import_runs_if_changed(worktree=None):
         if not branch or not root or journal_dir(root) is None or settings(root)["record"] is not True:
             # no Journal here - not opted in, no config - or this machine does not record it:
             return  # nothing read, nothing written
+        name = re.sub(r"[^\w-]", "_", file_name(branch))
+        memo_path = state_dir() / ("runs-%s-%s.json" % (name, pathgate.key(root)))
+        if not pathgate.lexists(memo_path):  # a memo named by the checkout's text before pathgate.key(): taken once
+            try:
+                pathgate.replace(state_dir() / ("runs-%s-%08x.json" % (name, zlib.crc32(
+                    pathgate.text_key(root).encode("utf-8")) & 0xFFFFFFFF)), memo_path)
+            except OSError:
+                pass
         current = {}
-        with os.scandir(os.path.join(root, *RUNS_DIR)) as entries:
-            for entry in entries:
-                if entry.name.endswith(".json") and entry.is_file():
-                    stat = entry.stat()
+        for entry in pathgate.scandir(os.path.join(root, *RUNS_DIR)):
+            if entry.name.endswith(".json"):
+                try:
+                    stat = pathgate.lstat(entry.path)  # a link is no record (the gate's reader refuses it)
+                except OSError:
+                    continue
+                if not pathgate.is_link(stat) and statmod.S_ISREG(stat.st_mode):
                     current[entry.name] = [stat.st_mtime_ns, stat.st_size]
-        memo_path = state_dir() / ("runs-%s-%08x.json" % (
-            re.sub(r"[^\w-]", "_", file_name(branch)),
-            zlib.crc32(os.path.normcase(str(root)).encode("utf-8"))))
         try:
-            memo = json.loads(memo_path.read_text(encoding="utf-8"))
+            memo = json.loads(pathgate.read_text(memo_path, RUN_RECORD_LIMIT, errors="strict"))
         except (OSError, ValueError):
             memo = {}
         if not isinstance(memo, dict):
@@ -1377,7 +1589,7 @@ def start(agent, late=False, reason=None, worktree=None):
                               "allowed_fields": ["summary"]})
     journal = Journal(worktree)
     blocked = journal.blocked_reason()
-    if blocked == "record_off":  # this machine does not record here: refused first, as ever
+    if blocked in ("record_off", "record_unknown") or journal.foreign or journal.refused:  # no recording here: first
         raise _recording_off(journal, blocked)
     if not journal.branch:
         raise TelemetryError("journal.no_branch", "detached HEAD or not a git working tree")
@@ -1443,12 +1655,12 @@ def has_work(root, branch, ignore=None, journal_dir=None):
             continue
         if os.path.normcase(path) != ignore:
             return True
-    base = default_branch(root)
-    for ref in ("refs/remotes/origin/" + base, "refs/heads/" + base):
-        count = _git(root, "rev-list", "--count", "%s..HEAD" % ref)
-        if count is not None:
-            return count.strip() != "0"
-    return True
+    try:
+        ref = landing_ref(root)
+    except TelemetryError:
+        return True
+    count = _git(root, "rev-list", "--count", "%s..HEAD" % ref) if ref else None
+    return count is None or count.strip() != "0"
 
 
 def auto_skipped(config, branch):
@@ -1474,14 +1686,13 @@ def auto_start(agent, worktree=None, edited=None):
         journal = Journal(worktree)
         if not journal.branch or journal.blocked_reason() or not journal.config.get("auto_start"):
             return None
-        refused = journal.marker.with_suffix(".autostart-refused")
+        refused = journal.marker.with_suffix(AUTOSTART_REFUSED)
         if journal.present() or refused.exists():
             return None
         if not expects_journal(journal.root, journal.config, journal.branch):  # may ask git: after the file checks
             return None
-        ignore = None
-        if edited:
-            ignore = os.path.relpath(os.path.abspath(edited), str(journal.root)).replace("\\", "/")
+        ignore = pathgate.relative(edited, journal.root) if edited else None  # an absolute path (the Call's file_abs)
+        ignore = ignore.replace("\\", "/") if ignore else None
         late = has_work(journal.root, journal.branch, ignore, journal.rel.rpartition("/")[0] or None)
         try:
             return start(agent, late=late, reason=AUTO_REASON if late else None, worktree=worktree)
@@ -1518,7 +1729,7 @@ def status(worktree=None, expected=False):
     if expected:
         out["expected"] = False
     if not journal.branch:
-        out["reason"] = "no_branch"
+        out["reason"] = journal.blocked_reason() if journal.foreign or journal.refused else "no_branch"
         return out
     if expected:
         try:
@@ -1554,7 +1765,8 @@ CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse
 
 def hook_failed(err, session_id, worktree=None, event=None, stream=None):
     """A recording hook failed: leave the gap marker, warn the Agent once per session (stdout
-    JSON of hook `event`), never raise."""
+    JSON of hook `event`), never raise. Without a state folder that can be written the warning is not
+    remembered: it is given again, never lost."""
     code = err.code if isinstance(err, TelemetryError) else "journal.internal"
     try:
         journal = Journal(worktree)
@@ -1562,7 +1774,10 @@ def hook_failed(err, session_id, worktree=None, event=None, stream=None):
             return  # No Journal of ours here, so no marker, no warning state for it
         if not isinstance(err, TelemetryError) or exit_code_for(code) != 4:
             journal.fail(TelemetryError(code, ""))  # the helper did not mark it
-        state_dir().mkdir(parents=True, exist_ok=True)
+        try:
+            state_dir().mkdir(parents=True, exist_ok=True)
+        except OSError:  # a FileExistsError below a file on Windows is no "warned already"
+            pass
         if event not in CONTEXT_EVENTS:
             _session_file(session_id, "pending").write_text(code, encoding="utf-8")
             return
@@ -1589,7 +1804,7 @@ def pending_warning(session_id, event, stream=None):
         pending = _session_file(session_id, "pending")
         if not pending.exists():  # the common path: one stat
             return
-        code = pending.read_text(encoding="utf-8").strip() or "journal.internal"
+        code = known_code(pending.read_text(encoding="utf-8", errors="replace"))
         pending.unlink()
         with open(_session_file(session_id, "warned"), "x"):
             pass
@@ -1600,11 +1815,12 @@ def pending_warning(session_id, event, stream=None):
 
 def warn(line, event, stream=None):
     """The hook's stdout answer: the line as the Agent's additionalContext and, for the
-    Developer, a systemMessage. UTF-8 bytes (the console code page would mangle the dash)."""
-    answer = json.dumps({"systemMessage": line,
-                         "hookSpecificOutput": {"hookEventName": event,
-                                                "additionalContext": line}},
-                        ensure_ascii=False) + "\n"
+    Developer, a systemMessage - alone for an event that carries no context. UTF-8 bytes (the console
+    code page would mangle the dash)."""
+    said = {"systemMessage": line}
+    if event in CONTEXT_EVENTS:
+        said["hookSpecificOutput"] = {"hookEventName": event, "additionalContext": line}
+    answer = json.dumps(said, ensure_ascii=False) + "\n"
     try:
         if stream is not None:
             stream.write(answer)
@@ -1621,6 +1837,29 @@ def read_hook_payload():
 
 
 # -- CLI --------------------------------------------------------------------------------------
+def acceptance_missing(worktree=None):
+    """The Journal just written holds nothing that decides GUI acceptance, and no run of the branch that would decide it
+    waits for its import. Never raises: False when it cannot be told."""
+    try:
+        journal = Journal(worktree)
+        events = []
+        for line in (journal_bytes(worktree) or b"").decode("utf-8", "replace").split("\n"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                events.append(event)
+        if not events or gui_decisions(events):
+            return False
+        extra = summary_patterns(settings(journal.root))
+        plan, _ = plan_runs(read_run_records(journal.root)[0], journal.branch, events, extra)
+        return not gui_decisions([_validate(type_, RUN_AGENT, None, None, fields, extra)
+                                  for type_, fields, _, _ in plan])
+    except Exception:
+        return False
+
+
 def _usage(message):
     return TelemetryError("journal.usage", message)
 
@@ -1647,9 +1886,13 @@ def main(argv, out, err=None):
     if argv[:1] == ["--worktree"]:
         if len(argv) < 2:
             raise _usage("--worktree needs a path")
-        worktree, argv = argv[1], argv[2:]
+        # the entry's one base: a relative folder (`.`, `..`) is made absolute on this process's folder, once, here
+        worktree, argv = os.path.abspath(argv[1]), argv[2:]
+        # Run by hand without CLAUDE_PROJECT_DIR, the folder the developer names stands for the project, its spelling
+        # (a junction on its way) included; this process's folder is a root of the gate's table already.
+        pathgate.anchor(worktree)
     if not argv:
-        raise _usage("command missing: start, record, gap, status or import-runs")
+        raise _usage("command missing: start, record, gap, status, import-runs or set-aside")
     command, args = argv[0], argv[1:]
     if command == "status":
         result = status(worktree, expected=True)
@@ -1658,6 +1901,9 @@ def main(argv, out, err=None):
         unknown = set(opts) - {"worktree"}
         if unknown:
             raise _usage("import-runs takes --worktree only (not --%s)" % unknown.pop())
+        if opts.get("worktree"):  # made absolute and anchored as the leading --worktree is
+            opts["worktree"] = os.path.abspath(opts["worktree"])
+            pathgate.anchor(opts["worktree"])
         result = import_runs(opts.get("worktree") or worktree)
         for name, why in result.pop("skipped").items():  # one warning per skipped record
             if err is not None:
@@ -1665,6 +1911,13 @@ def main(argv, out, err=None):
                                       "message": "run record %s skipped: %s" % (name, why),
                                       "details": {"file": name}}, ensure_ascii=False) + "\n")
         result.pop("settled")
+    elif command == "set-aside":
+        from . import setaside  # it imports this module; no hook needs it
+        opts = _options(args)
+        unknown = set(opts) - {"branch", "head"}
+        if unknown:
+            raise _usage("set-aside takes --branch and --head (not --%s)" % unknown.pop())
+        result = setaside.set_aside(opts.get("branch"), opts.get("head"), worktree)
     elif command == "start":
         opts = _options(args, flags=("late",))
         unknown = set(opts) - {"agent", "late", "reason"}
@@ -1681,6 +1934,11 @@ def main(argv, out, err=None):
         opts = _options(args)
         agent, summary = opts.pop("agent", None), opts.pop("summary", None)
         result = append_event(type_, agent, summary, worktree, **opts)
+        if type_ == "review-complete" and err is not None and acceptance_missing(worktree):  # a hint, nothing refused
+            err.write(json.dumps({"code": "journal.no_gui_acceptance",
+                                  "message": "recorded; the branch has no GUI acceptance yet: run the GUI gate, or record "
+                                             "not-applicable --what gui-acceptance with the reason as its summary",
+                                  "details": {}}, ensure_ascii=False) + "\n")
     else:
         raise _usage("unknown command %r" % command)
     out.write(json.dumps(result, ensure_ascii=False) + "\n")

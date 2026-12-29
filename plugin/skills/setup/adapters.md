@@ -82,23 +82,22 @@ there, `build\Build-Release.ps1 -Parts Pack` writes them, or the developer uses 
    reports as `msbuild_library_path` (false too when the file lacks registry `Search Path` entries:
    `env_options_missing`); when it is false, step 2 says what to do. A clone as the
    source: `DESKCHECK_ROOT` is the clone, set by the developer. **Copied** where the runtime finds files next
-   to the application: the Electron module (into the app's resources), the Python package and the Java jar (as
-   their sections say).
+   to the application: the Python package and the Java jar (as their sections say).
 5. **The diff, then a yes.** Write nothing before the developer has seen it: show the planned change as a diff
    of each existing file and the full text of each new file, ask once with `AskUserQuestion`, and write it
    only on a yes. Then build the test build with the section's own **Build** line and confirm the exe exists.
    A Delphi section's line is composed at that build from setup step 2's recorded choices (`build_tool`,
    `search_path`, the project's Delphi and its `rsvars.bat`) with the section's `Deskcheck` part and the code
    page from `ansi_code_page` in the default application's table; every other section's **Build** line is a
-   whole command of its own (a CMake configure with `-DDESKCHECK=ON`, `dotnet build -c Deskcheck`, the
-   Electron packaging), never the base build with a part added. A Delphi build runs here only after step 1's
+   whole command of its own (a CMake configure with `-DDESKCHECK=ON`, `dotnet build -c Deskcheck`), never the
+   base build with a part added. A Delphi build runs here only after step 1's
    compiler check passed: its Delphi and its component packages are on this machine. A build that fails: at
    most three fix attempts, each one shown as a diff and asked about; then stop, and show the compiler's
    output.
 6. **The `[app]` lines.** `deskcheck init --adapter <adapter>` in step 4 takes the candidate's `adapter`. None
    of the in-app adapters takes a `[windows]` table: they name their windows themselves. The main window's id
    is the one the adapter gives it, as each section says. An exe that needs the files beside it (Qt's DLLs,
-   Electron's dist, a dynamic C runtime, a Delphi app's own DLLs) gets `folder = "<its folder>"` in `[app]`
+   a dynamic C runtime, a Delphi app's own DLLs) gets `folder = "<its folder>"` in `[app]`
    after `init`: a fleet lane then receives the whole folder, not the exe alone. A .NET build's output folder
    goes along without it. Measured: the Qt proof's first run pushed `QtDemo.exe` alone and failed every case.
    A Delphi exe built with runtime packages (`UsePackages` true in the `.dproj`, or doctor's `exe` line
@@ -107,6 +106,17 @@ there, `build\Build-Release.ps1 -Parts Pack` writes them, or the developer uses 
    public `Bpl` folder under `%PUBLIC%\Documents`, where component libraries install theirs; then `doctor`
    runs again. The full list of what is missing is `deskcheck doctor --json`: the `files` array of its `exe`
    check names every file, where the text line shows only the first few.
+7. **Record every copy.** An adapter file copied into the project (a file of `<source>\adapters`, not one of a
+   build output) is recorded right after the copy, while its bytes are the release's own, so a later update
+   replaces the untouched copies and never a changed one. `<files>`: the copied files, relative to the project,
+   separated by commas; `<version>`: the release they came from. The record,
+   `deskcheck.adapter-copies.json` beside `deskcheck.toml`, is committed with them. A clone as the source:
+   no record, because a clone is no release.
+
+   <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Set-DeskcheckAdapterCopies.ps1" -Mode Record -Project . -Release <version> -Files "<files>"
+   ```
 
 ## delphi-vcl (adapter `http-loopback`)
 
@@ -302,53 +312,6 @@ there, `build\Build-Release.ps1 -Parts Pack` writes them, or the developer uses 
   and no Visual C++ runtime): the exe, the kit's `windeployqt --release --no-compiler-runtime <exe>`, and the
   Visual C++ runtime DLLs (`msvcp140*.dll`, `vcruntime140*.dll` of the Visual Studio's
   `VC\Redist\MSVC\<version>\x64\Microsoft.VC143.CRT`) beside it. `deskcheck.toml` gets `folder` = that folder.
-
-## electron (adapter `electron`)
-
-- **Marks:** a `deskcheck-main.js` shim in the test build's packaging step (or a `require` of `deskcheck` with
-  `.start(` in a main process).
-- **The test build only.** The application's own files are not changed: JavaScript has no build-time define,
-  so a guard in `main.js` would ship in every build. A step of the test build only (the project's packaging
-  script under a `Deskcheck` switch, or a `deskcheck-build.ps1` that setup adds and the developer keeps)
-  does two things in the packaged copy, after the application's files are in `resources\app`:
-  1. **Copied:** the module's runtime files `package.json`, `index.js`, `lib\` and
-     `build\Release\deskcheck_native.node` from `<source>\adapters\electron` into `resources\deskcheck\`.
-  2. **Start:** a shim `resources\app\deskcheck-main.js` becomes the package's `main` (the copied
-     `package.json`'s `main` is rewritten; the project's own stays), and starts the application's main after
-     the adapter:
-
-     ```js
-     'use strict';
-     if (process.env.DESKCHECK_ENDPOINT) {
-       try { require(require('path').join(process.resourcesPath, 'deskcheck')).start(); } catch (e) { console.error('deskcheck:', e.message); }
-     }
-     require('./main.js');
-     ```
-
-     When the project's `package.json` says `"type": "module"`, a `.js` file is an ES module and has no
-     `require`: write this shim instead (the adapter is CommonJS, so it is loaded through `createRequire`; the
-     `await` keeps the application's main running before Electron's `ready`, as without the shim):
-
-     ```js
-     import { createRequire } from 'node:module';
-     import path from 'node:path';
-     if (process.env.DESKCHECK_ENDPOINT) {
-       try { createRequire(import.meta.url)(path.join(process.resourcesPath, 'deskcheck')).start(); } catch (e) { console.error('deskcheck:', e.message); }
-     }
-     await import('./main.js');
-     ```
-
-     `./main.js` is the project's `main` (a bundle: `./dist/main.bundle.js`, as Joplin's build does). The runner
-     sets `DESKCHECK_ENDPOINT` when it starts the app. A release build packages neither the module nor the shim:
-     keep two builds, the test build with both and the release build without them. An `app.asar`: the shim goes into the
-     archive with the rest (`asar extract`, add, `asar pack`), or the step packs `resources\app` unpacked.
-- **Ids:** windows are named by the adapter (`Main` for the first); elements by `data-deskcheck-id`, the `ids`
-  map of `start({ ids })`, or their element `id` (README, "Naming elements"). Give the controls the first case
-  touches a `data-deskcheck-id` or an `id`.
-- **Build:** the project's own packaging (electron-builder, electron-forge, or a copy of `electron\dist`) into
-  a folder with the app exe, then the copy step above. The exe is the packaged app's exe, under a name nothing
-  else on a test machine uses: a copy of `electron\dist` renames `electron.exe` (the runner checks that the
-  adapter's process is the one it started). `deskcheck.toml` gets `folder` = that folder.
 
 ## python and java
 

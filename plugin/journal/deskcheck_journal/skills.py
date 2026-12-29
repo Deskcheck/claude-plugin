@@ -7,11 +7,14 @@ wrong type or a path that leaves the project: journal_config falls back to the d
 the module's NEUTRAL map applies: Claude Code's own skills and deskcheck's, no pins. A project's map replaces it, it is
 not merged. The pins are the plugin versions the map was checked against: at session start drift() compares them with
 Claude Code's installed_plugins.json, and the timing hook warns the Agent once, naming the map's file - a plugin update
-may have renamed a skill, which then records as `unmapped`. Never raises.
+may have renamed a skill, which then records as `unmapped`. Both files are read through pathgate: a map behind a link
+(also one inside the project) is no map. Never raises.
 """
 import json
 import os
 import re
+
+from . import pathgate  # stdlib only: every file read through the gate, the Claude Code folder, same() across spellings
 
 UNMAPPED = "unmapped"
 # The neutral map: Claude Code's own skills and the deskcheck plugin's. No plugin is pinned, so no other plugin's skill.
@@ -25,6 +28,7 @@ NEUTRAL = {
     "deskcheck:autonomy-report": "report",
 }
 _MAPS = {}  # the map file's normcased path (None: the neutral map) -> the map, read once per process
+MAP_LIMIT = 1 << 20  # a skill map is a few kilobytes
 
 
 def map_file(root):
@@ -55,8 +59,7 @@ def load(root=None):
 def _read(rel, path):
     if path:
         try:
-            with open(path, encoding="utf-8") as fh:
-                data = json.load(fh)
+            data = json.loads(pathgate.read_text(path, MAP_LIMIT, errors="strict"))
             return {"file": rel, "pins": dict(data.get("pins") or {}), "skills": dict(data.get("skills") or {})}
         except (OSError, ValueError, AttributeError, TypeError):
             pass
@@ -87,26 +90,18 @@ def role_of(skill, root=None):
 
 
 def plugins_file():
-    """Claude Code's record of installed plugins (CLAUDE_CONFIG_DIR moves ~/.claude)."""
+    """Claude Code's record of installed plugins, in the user's Claude Code folder (pathgate.claude_config)."""
     return (os.environ.get("DESKCHECK_JOURNAL_PLUGINS_FILE")
-            or os.path.join(os.environ.get("CLAUDE_CONFIG_DIR")
-                            or os.path.join(os.path.expanduser("~"), ".claude"),
-                            "plugins", "installed_plugins.json"))
-
-
-def _same(a, b):
-    try:
-        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
-    except (OSError, TypeError, ValueError):
-        return False
+            or os.path.join(pathgate.claude_config(), "plugins", "installed_plugins.json"))
 
 
 def installed(root, path=None):
     """{plugin name: version} as Claude Code loads it for `root`: this project's entry, else the
     user-scope one."""
+    from .stale import JSON_LIMIT
     try:
-        with open(path or plugins_file(), encoding="utf-8") as fh:
-            plugins = json.load(fh).get("plugins") or {}
+        plugins = json.loads(pathgate.read_text(path or plugins_file(), JSON_LIMIT, encoding="utf-8-sig",
+                                                errors="strict")).get("plugins") or {}
     except (OSError, ValueError, AttributeError):
         return {}
     found = {}
@@ -115,7 +110,7 @@ def installed(root, path=None):
             continue
         name = str(key).split("@", 1)[0]
         project = [e for e in entries if isinstance(e, dict) and e.get("scope") == "project"
-                   and e.get("projectPath") and _same(e["projectPath"], root)]
+                   and isinstance(e.get("projectPath"), str) and pathgate.same(e["projectPath"], root)]
         user = [e for e in entries if isinstance(e, dict) and e.get("scope") == "user"]
         chosen = (project or user or [None])[0]
         if chosen and chosen.get("version"):

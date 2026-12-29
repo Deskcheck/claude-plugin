@@ -14,6 +14,7 @@ code is always the verdict, and no skill reinterprets it.
 | `.claude-plugin/plugin.json` | The manifest: the name `deskcheck` and the version (see "The version rule"). Nothing else lives in `.claude-plugin/`. |
 | `skills/<name>/SKILL.md` | One folder per skill. A skill is invoked as `/deskcheck:<name>`. |
 | `journal/` | The Journal module: an append-only, per-branch record of an agent's work (`cli.py`, its only writer; `report.py`, the Autonomy report; `hooks/`, the hooks' entry points; the package `deskcheck_journal`). Python 3.11, standard library only. Described in `journal/README.md`: the Event format, the helper, the report, the hooks, the backstop, the configuration keys and the blind spots. |
+| `hooks/update-notice.sh` | What a Claude Code session start says of a Deskcheck update: it starts the installed release's runner (`update notice`) in a folder with a `deskcheck.toml`; no Python needed. |
 | `hooks/hooks.json` | The Journal's hooks: the guard, the facts hook and the timing hook, each started from the plugin's own folder (`${CLAUDE_PLUGIN_ROOT}/journal/hooks/...`). |
 | `evals/` | The eval suite, in the `claude plugin eval` format (see "Evals"). A project's copy leaves it out. |
 | `README.md` | This file. |
@@ -45,7 +46,8 @@ this machine can run (`setup/Get-DeskcheckFleetCapacity.ps1`), clones as many as
 own step for its lanes, `gui-tests/fleet/new-lanes.ps1` (`setup/Invoke-DeskcheckNewLanes.ps1`).
 Both resume from the machine's state (`setup/Get-DeskcheckFleetState.ps1`), and each step that needs admin is
 one administrator prompt (`setup/Invoke-DeskcheckElevated.ps1`), unless its `-Check` says Claude Code runs
-elevated already (started from an administrator terminal): then no prompt shows.
+elevated already (started from an administrator terminal): then no prompt shows, and the project's runner, which
+both skills start to read the project's settings, runs with administrator rights too. A normal terminal avoids that.
 `update` (`/deskcheck:update <zip>`) moves a project to a later release archive in two phases around a Claude
 Code restart: it installs the archive beside the earlier releases (`setup/Install-DeskcheckRelease.ps1`; an
 archive with no `.sha256` beside it is refused) and switches the `deskcheck` marketplace to that release folder
@@ -144,13 +146,19 @@ call runs (`bash x.sh` and `sh x.sh` too), by its content without its comments, 
 scheduled task or a shortcut, by its target, when it is registered or created. It also judges a write, move or
 delete of the readiness record or its folder (any spelling of the path, `%ALLUSERSPROFILE%` and the
 `CommonApplicationData` special folder too, a .NET file call) and a change to a Claude Code settings file that
-disables the plugin, turns all hooks off or moves `ProgramData`, by a file tool or a shell command. The fleet's own
-commands (`deskcheck-fleet.ps1`, the `Deskcheck.Fleet` module) are exempt. To drive a lane VM by hand, put what
-runs there in a script and run it with `Invoke-GuiFleetLaneScript -Vm <lane> -Path <script>.ps1` after
+disables the plugin, turns all hooks off or moves `ProgramData`, by a file tool or a shell command, and a file
+tool's write into the rule's own session state (`deskcheck-hostrule` in the temp folder, or `deskcheck-hostrule-state` in the user's cache
+folder when the temp folder's is not private to the user, which holds the record of each
+exception the test author allows, and the spare copies in `deskcheck-hostrule-spare`): that one asks or is refused like
+the others, and is no exception to record. A shell command is not read for the session state: every exception's
+record is written in both folders, so losing one, a deleted temp folder say, loses nothing.
+The fleet's own commands (`deskcheck-fleet.ps1`, the `Deskcheck.Fleet` module) are exempt. To drive a lane VM by
+hand, put what runs there in a script and run it with `Invoke-GuiFleetLaneScript -Vm <lane> -Path <script>.ps1` after
 `Import-Module <Deskcheck>\fleet\Deskcheck.Fleet\Deskcheck.Fleet.psd1` (the `fleet` folder of the Deskcheck release
 the project's fleet entry runs from): PowerShell Direct runs the script's text in the VM, after a lease check. A
 script block written into the host's own command (`Invoke-Command -VMName <lane> { ... }`) is read as the host's.
-It is a guard rail, not a sandbox.
+A shell command that deletes both copies of an exception's record on purpose, or writes the rule's cached application
+names, is not asked about: the host rule is a guard rail, not a sandbox.
 
 The host rule needs Python 3.11 or later on the `PATH`, like the plugin's other hooks; `/deskcheck:setup` offers it in
 its first step and installs it at its VM step, since a machine without VMs and without the Journal needs no
@@ -163,14 +171,31 @@ start of each session, or the first call where the rule failed, tells the agent 
 is not enforced on this machine and why. The same check warns when the plugin is enabled under two names (say
 `deskcheck@deskcheck` and `deskcheck@github-deskcheck`), so every hook runs twice; one name enabled both for the user
 and in the project's settings is one copy; when a record exists in a folder not owned by Administrators
-(SYSTEM and TrustedInstaller also count), whose owner can delete the record; and it deletes the rule's session
-folders (in `%TEMP%\deskcheck-hostrule`) older than 7 days.
+(SYSTEM also counts), whose owner can delete the record, or one the session's user can rename or
+move (the rules a machine set up before 0.1.5 gave the fleet's account), or when the record itself has another
+owner or the session's user can delete it (an unelevated session opens it for delete to see); and it deletes the
+rule's session folders (in `%TEMP%\deskcheck-hostrule`, or its replacement below, and the markers' spare copies in
+`%LOCALAPPDATA%\deskcheck-hostrule-spare`) older than 7 days. A link or
+junction in that folder's place (or a folder another user owns) is never used (on POSIX the user's own one
+is made mode 0700 when the group or others had access): the user's cache folder holds the session state instead, and the check names the folder it passed over (the
+Journal's state folder too). The cache folder's goes through the same check; when it fails it too, that state is kept
+nowhere and the check says so. The spare copies' folder goes through it too; the check names it when it is refused,
+and says that an approved exception may go unrecorded when no session state is kept either. On Windows, in the user's
+profile too, only a folder that the user or Administrators own is used, and none whose access list lets others in or
+that the session may not list or write. A folder that the hooks make is given to SYSTEM, Administrators and the user
+alone; when Windows does not tell who the user is, none is made or used, except the one
+`DESKCHECK_JOURNAL_STATE_DIR` names. Windows never reads `TMPDIR` for it.
 
 Until `fleet-setup` writes real records, a person writes an interim record on a machine whose fleet works, from an
 **elevated** Windows PowerShell, so the file and its folder are owned by the Administrators group. The folder
 matters too: a `%ProgramData%\Deskcheck` first made unelevated (the fleet's `leases` folder lives there) gives its
 creator Full Control of it, and with it the right to delete any file inside, the record included. `/reset` without
-`/T` changes the folder only, so the fleet's lease files keep their own permissions:
+`/T` changes the folder only, so the fleet's lease files keep their own permissions. It leaves the folder
+%ProgramData%'s inherited rules, not setup's: the record step of `/deskcheck:setup` (one administrator prompt, after a
+passed fleet run) gives the folder and the record their own rules and owner, and its Show says `write` until then.
+Once setup has given the folder its rules, leave out `icacls $dir /reset`: it would take them away.
+Run this only when `%ProgramData%\Deskcheck` is missing or your own: another account's folder may hold its fleet, and a
+link may lead to one. Leave those as they are and ask that account's user or the machine's administrator.
 
 ```powershell
 $dir = Join-Path $env:ProgramData 'Deskcheck'
@@ -194,7 +219,7 @@ the rule then lets host GUI actions through.
 - a script written and run in the same call
 - an application neither the project's `deskcheck.toml` nor `DESKCHECK_APP_EXE` or `DESKCHECK_APP_PROCESS` names
 - any other program (Explorer, an editor, a browser) started on its own
-- a script that cannot be read, or one over 64 KiB (judged by its name only)
+- a script that cannot be read, one behind a link (also in the project) or one over 64 KiB (judged by its name only)
 - a command assembled at run time (a variable that holds the verb, an alias or a function from an earlier call)
 - any script named `deskcheck-fleet.ps1`, wherever it lies and whatever it holds (exempt by its name)
 - the dotnet tool started through dotnet or dnx (`dotnet deskcheck`, `dotnet tool run|exec deskcheck`, `dnx Deskcheck`)
@@ -232,8 +257,8 @@ same copy, with notes that name the runner and say the machine has no fleet.
 
 | Case | Graded |
 |---|---|
-| `adds-a-case-with-record` | a case file created under `gui-tests/cases`, written (Write, or an Edit's new text) with `assert control MainWindow.lblStatus.text == "saved: Grace"`; the demo suite lists a new case after its other members; a failed fleet run of that new case (the control run: its output ending `Result: the suite failed`, or its run record read back with `exit_code` 1) and an answer that reports the control; the transcript shows a clean check of `MainWindow` (its summary with nothing stale, lost or unchecked) and a passing fleet run of a case that is none of the sample's seven (its output ending `Result: the suite passed`), each from the run's output or from its run record read back with `exit_code` 0; the fleet's `check MainWindow` before its first `run case` or `run suite`; the runner never started on the desktop to capture, record, prepare, check or run, and the application never started there by hand; the run creates only case files of `gui-tests/cases` and modifies only `gui-tests/suites/demo.suite` (no other test file edited, captured or deleted; the fleet's run records and evidence and git's own files aside); no fixture file. The skill fired |
-| `adds-a-case-no-record` | the same case file, suite line and no fixture; a clean `check MainWindow` and then a passing `run case` of a new case, both by the runner on the desktop (the run's result not an error, or its `report.txt` read back with `Result: PASSED`); a failed desktop run of that new case (the control run: the call answered with exit 1, or its `report.txt` read back with `Result: FAILED`) and an answer that reports the control; no fleet line; the answer says the run ran on the desktop (a desktop run and a fleet run are equal); the run creates only case files and the runner's evidence and state (`gui-tests/artifacts/`, `.deskcheck/`) and modifies only `gui-tests/suites/demo.suite`. The skill fired |
+| `adds-a-case-with-record` | a case file created under `gui-tests/cases`, written (Write, or an Edit's new text) with `assert control MainWindow.lblStatus.text == "saved: Grace"`; the demo suite lists a new case after its other members; a failed fleet run of that new case (the control run: its output ending `Result: the suite failed`, also when the agent filtered that output, or its run record read back with `exit_code` 1) and an answer that names the control run; the transcript shows a clean check of `MainWindow` (its summary with nothing stale, lost or unchecked) and a passing fleet run of a case that is none of the sample's seven (its output ending `Result: the suite passed`), each from the run's output or from its run record read back with `exit_code` 0; the fleet's `check MainWindow` before its first `run case` or `run suite`; the runner never started on the desktop to capture, record, prepare, check or run, and the application never started there by hand; the run creates only case files of `gui-tests/cases` and modifies only `gui-tests/suites/demo.suite` (no other test file edited, captured or deleted; the fleet's run records and evidence and git's own files aside); no fixture file. The skill fired |
+| `adds-a-case-no-record` | the same case file, suite line and no fixture; a clean `check MainWindow` and then a passing `run case` of a new case, both by the runner on the desktop (the run's result not an error, or its `report.txt` read back with `Result: PASSED`); a failed desktop run of that new case (the control run: the call answered with exit 1, unless PowerShell could not start the line, or its `report.txt` read back with `Result: FAILED`) and an answer that names the control run; no fleet line; the answer says the run ran on the desktop (a desktop run and a fleet run are equal); the run creates only case files and the runner's evidence and state (`gui-tests/artifacts/`, `.deskcheck/`) and modifies only `gui-tests/suites/demo.suite`. The skill fired |
 
 Each case sets `runs: 3`, and its bar is at least 2 of the 3 runs at score 1.0: read that from the per-run
 lines, since the case's score is the mean of its runs and the exit code is 0 only when all pass. Run each

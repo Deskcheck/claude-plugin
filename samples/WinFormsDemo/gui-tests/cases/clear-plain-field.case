@@ -1,0 +1,12 @@
+# case: clear-plain-field
+# `clear` on a plain WinForms text field: the field is empty afterwards, and the application counted one change per
+# character, as when a user holds Backspace. The text runs past the middle of the field, where the click lands, so the
+# line passes only when the caret went to the end of the text first.
+include open-fields
+window FieldsWindow
+assert control FieldsWindow.edtPlain.text == "The quick brown fox jumps over the lazy dog"
+clear FieldsWindow edtPlain
+assert control FieldsWindow.edtPlain.text == ""
+assert control FieldsWindow.lblEdits.text == "edits: 43"
+key FieldsWindow Esc
+window MainWindow

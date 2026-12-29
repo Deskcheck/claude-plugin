@@ -169,7 +169,9 @@ public sealed class MainWindow : Form
         // Ctrl+T opens the WinForms-only control-naming fixture (ToolsWindow); its result goes to lblStatus.
         // Ctrl+D opens the WinForms-only OLE drop fixture (DropWindow).
         // Ctrl+K opens the WinForms-only late-close fixture (LateCloseWindow).
+        // Ctrl+F opens the WinForms-only text-field fixture (FieldsWindow).
         // Ctrl+M shows the WinForms-only task-dialog fixture; its answer goes to lblStatus.
+        // Ctrl+P loads DemoPlugin.dll beside the exe, Ctrl+Shift+P the one in ..\elsewhere (samples\run-proof puts them there).
         KeyPreview = true;
         KeyDown += (_, e) =>
         {
@@ -194,12 +196,27 @@ public sealed class MainWindow : Form
                 using var late = new LateCloseWindow();
                 if (late.ShowDialog(this) == DialogResult.OK) SetStatus("committed");
             }
+            else if (e.Control && e.KeyCode == Keys.F)
+            {
+                // The text-field fixture: modal, so there is one at a time.
+                e.Handled = true;
+                using var fields = new FieldsWindow();
+                fields.ShowDialog(this);
+            }
             else if (e.Control && e.KeyCode == Keys.D)
             {
                 // One DropWindow at a time: a second one would carry the same name.
                 e.Handled = true;
                 if (OwnedForms.OfType<DropWindow>().FirstOrDefault() is { } open) open.Activate();
                 else new DropWindow(text).Show(this);
+            }
+            else if (e.Control && e.KeyCode == Keys.P)
+            {
+                // A library loaded partway, for a run that lists what the application loaded. It stays loaded.
+                e.Handled = true;
+                var folder = e.Shift ? Path.Combine(AppContext.BaseDirectory, "..", "elsewhere") : AppContext.BaseDirectory;
+                var library = Path.GetFullPath(Path.Combine(folder, "DemoPlugin.dll"));
+                SetStatus(System.Runtime.InteropServices.NativeLibrary.TryLoad(library, out nint _) ? "library loaded" : "library not loaded");
             }
             else if (e.Control && e.KeyCode == Keys.M)
             {

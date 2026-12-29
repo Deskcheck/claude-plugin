@@ -3,11 +3,13 @@ helper and by Claude Code hooks, and the Autonomy report computed from it. A pro
 table in its deskcheck.toml (in .deskcheck/journal.toml where it has no deskcheck.toml).
 
     helper   the Journal's only writer (the command line: ../cli.py)
-    report   the Autonomy report (../report.py)
+    report   the Autonomy report (../report.py); gatelog - the gate's run log, read for it
     guard, facts, timing   the hooks (../hooks/: fastpath.py starts guard and facts, timing.py the timing hook)
     background   a background run's pending record, until its task notification gives the Fact
     config   the [journal] settings, as the hooks read them; summary - the summary check; shell - a shell command
              line as the hooks read it; skills - the skill map
+    pathgate   the one gate for a path a hook did not make itself; ownrepo - the project's own repository and
+             the hooks' one git runner
 
 Stdlib only, Python 3.11.
 """

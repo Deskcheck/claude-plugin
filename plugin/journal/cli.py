@@ -2,10 +2,10 @@
 """The Journal helper's command line (deskcheck_journal.helper): the only writer of a branch's Journal.
 
     python <module>/cli.py [--worktree <path>] <command> [options]
-    commands: start, record <type>, gap, status, import-runs
+    commands: start, record <type>, gap, status, import-runs, set-aside
 
 Exit codes: 0 done, 1 internal error, 2 invalid Event (nothing appended), 3 recording off,
-4 recording failed (failure marker set: warn once, keep working), 5 start refused.
+4 recording failed (failure marker set: warn once, keep working), 5 start or set-aside refused.
 Every refusal writes one JSON line to stderr: {"code", "message", "details"}.
 """
 import os

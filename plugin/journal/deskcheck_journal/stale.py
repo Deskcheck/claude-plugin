@@ -6,24 +6,24 @@ does not move the copy: the hooks and the Journal's helper keep running the old 
 session. warning() returns one session-start line when the copy is older: its version is lower than the one the
 marketplace's files give, or - at the same version, since a version changes only at a release - the plugin's folder
 in the marketplace's git checkout differs at HEAD from the commit Claude Code copied (installed_plugins.json
-`gitCommitSha`; two git calls, at session start only). No network. Never raises; anything it cannot read says nothing.
+`gitCommitSha`; two git calls, at session start only, through ownrepo.plugin_git: git dir and work tree named,
+core.fsmonitor off). Every file is read through pathgate. No network. Never raises; anything it cannot read says nothing.
 """
 import json
 import os
-import subprocess
 
-from . import ROOT
+from . import ROOT, ownrepo, pathgate
 
 # This module's plugin root: the folder whose .claude-plugin/plugin.json names the plugin (ROOT is journal/).
 PLUGIN_ROOT = os.path.dirname(ROOT)
 MANIFEST = (".claude-plugin", "plugin.json")
 MARKETPLACE = (".claude-plugin", "marketplace.json")
+JSON_LIMIT = 8 << 20  # installed_plugins.json grows with every project of a local install
 
 
 def _json(path):
     try:
-        with open(path, encoding="utf-8-sig") as fh:
-            return json.load(fh)
+        return json.loads(pathgate.read_text(path, JSON_LIMIT, encoding="utf-8-sig", errors="strict"))
     except (OSError, ValueError):
         return None
 
@@ -40,12 +40,8 @@ def _version(text):
 
 def _tree(location, commit, folder):
     """The git tree id of `folder` at `commit` in the checkout `location`, or None."""
-    try:
-        proc = subprocess.run(["git", "-C", location, "rev-parse", "--verify", "-q", "%s:./%s" % (commit, folder)],
-                              capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return proc.stdout.decode("ascii", "replace").strip() or None if proc.returncode == 0 else None
+    out = ownrepo.plugin_git(location, "rev-parse", "--verify", "-q", "%s:./%s" % (commit, folder))
+    return (out or "").strip() or None
 
 
 def copied_commit(plugin_root, plugins_file=None):
@@ -59,8 +55,8 @@ def copied_commit(plugin_root, plugins_file=None):
     found = []
     for entries in (plugins or {}).values():
         for entry in entries if isinstance(entries, list) else []:
-            if isinstance(entry, dict) and entry.get("installPath") and \
-                    skills._same(entry["installPath"], plugin_root) and isinstance(entry.get("gitCommitSha"), str):
+            if isinstance(entry, dict) and isinstance(entry.get("installPath"), str) and \
+                    pathgate.same(entry["installPath"], plugin_root) and isinstance(entry.get("gitCommitSha"), str):
                 updated = entry.get("lastUpdated")
                 found.append((updated if isinstance(updated, str) else "", entry["gitCommitSha"]))
     return max(found, key=lambda f: f[0])[1] if found else None

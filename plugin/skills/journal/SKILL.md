@@ -31,8 +31,13 @@ git stash drop && git reset -q
 The Journal is optional: a project with a `deskcheck.toml` turns it on with a `[journal]` table in that
 file (or in the `deskcheck.local.toml` beside it); a checkout with no `deskcheck.toml` puts that table in
 `.deskcheck/journal.toml` at its root instead. A machine records it only where a local file -
-that one, or `%ProgramData%\Deskcheck\deskcheck.local.toml` - says `record = true` in its `[journal]`
-table. It runs on Python 3.11 or later, which Deskcheck needs for nothing else but the fleet's host
+that one, or `%ProgramData%\Deskcheck\deskcheck.local.toml` when Administrators, SYSTEM or the account that
+runs owns it and its folder and neither is a link - says `record = true` in its `[journal]`
+table. A project-root `deskcheck.local.toml` the repository tracks does not count (the repository brings
+it, the machine did not choose it); where the repository's index cannot be read (a split or sparse index)
+and the machine file gives another answer, or the machine file has to decide and its `record` cannot be
+read (a typo, with no good settings before it), nothing records.
+It runs on Python 3.11 or later, which Deskcheck needs for nothing else but the fleet's host
 rule. Without Python the plugin's hooks do nothing and record nothing. A machine that records it: before
 the Start, see whether Python is there:
 
@@ -86,28 +91,33 @@ skill again; stop.
 |---|---|
 | a new attempt at the task after a failed build, test, gate or review | `iteration` |
 | you found and fixed your own mistake without being told | `self-fix` |
+| you reproduced the reported failure, before you fix it | `repro --platform <where> --run <fleet run or CI pipeline id>` (the summary is the symptom); no such run shows it: record none, never make an id up |
 | the developer supplied something you needed (not an approval) | `human-intervention --kind <kebab-token> [--message <id>]` |
 | the developer reports a build you did not run (in the IDE) | `build --outside-agent true` |
-| a code review starts / finds / fixes / iterates / ends | `review-start`, `review-finding`, `review-fix`, `review-iteration`, `review-complete` |
+| a code review starts / finds / fixes / iterates / ends | `review-start`, `review-finding`, `review-fix`, `review-iteration`, `review-complete` (the last one only after the last fix is committed) |
 | no user-visible change, so no GUI acceptance | `not-applicable --what gui-acceptance` (the reason is the summary) |
 | a rule, memory or wiki page was added from this work | `knowledge-captured --where <path>` |
 
-- Facts record themselves - do not record them too: the facts hook writes `build`, `unit-test`,
-  `commit`, `skill-start`, `subagent-start` / `subagent-stop` and `file-edit` from what ran (and stages
-  the Journal before each commit; `file-edit` only from the file tools - after an edit by a shell command,
-  rebuild, or the report keeps the earlier build as final), and the GUI gate leaves a run record
-  (`.deskcheck/runs/<run-id>.json`)
-  that the hooks import as `gui-test-start` and `gui-test` (agent `gui-runner`) with the gate's own
-  verdict - at the next hook or session start, not at the gate's exit.
+- Facts record themselves - do not record them too: the facts hook writes `build`, `unit-test`, `commit`,
+  `skill-start`, `subagent-start` / `subagent-stop` and `file-edit` from what ran (and stages the Journal
+  before each commit; `file-edit` only from the file tools - after an edit by a shell command, rebuild, or
+  the report keeps the earlier build as final; in a project without a `[journal] gate_log`, build once more
+  after the last commit of the code, or the verification stays UNKNOWN), and the GUI gate leaves a run
+  record (`.deskcheck/runs/<run-id>.json`) that the hooks import as `gui-test-start` and `gui-test` (agent
+  `gui-runner`) with the gate's own verdict - at the next hook or session start, not at the gate's exit.
 - Never record a `build`, `unit-test` or `gui-test` verdict by hand: the helper refuses it and the
   guard refuses `--agent gui-runner` / `--agent hook:...`. Run the build or the gate instead. The one
   exception is the developer's own IDE build, `build --outside-agent true`: its verdict is the one the
   developer stated - not stated is `UNKNOWN`, never `PASS`.
+- `record review-complete` may print `journal.no_gui_acceptance` on stderr: the Event is recorded, but
+  nothing decides GUI acceptance yet. Run the GUI gate, or record `not-applicable` with the reason; do
+  not record it only to silence the line.
 - An approval is not a Human intervention ("yes", "continue", "go ahead").
 - `--message` is the id of the developer's `developer-message` Event (the timing hook writes it): the
   last one is the last line matching `developer-message` in the Journal.
 - A review by you, or by a reviewer that got your brief, is `--independent false`.
-- Summary: one line, at most 200 characters, no customer names, no machine paths.
+- Summary: one line, at most 200 characters, no customer names, no machine paths; the same for `--platform`,
+  and no computer names there.
 - The `--kind` list: the helper's refusal of another value lists it. Where Iteration ends and Human
   intervention begins, with examples: the page the project's notes name.
 
@@ -117,6 +127,7 @@ python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" start --agent claude-main
 python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" start --agent claude-main --late --reason "3 commits ahead of the default branch"  # instead, on a late start
 python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" record iteration --agent claude-main --summary "Second pass after the failed build"
 python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" record self-fix --agent claude-main --summary "Fixed the missing import"
+python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" record repro --agent claude-main --platform "CI runner" --run 3224661601 --summary "Save shows an empty list"
 python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" record human-intervention --agent claude-main --kind implementation-guidance --summary "Developer named the module to change"
 python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" record build --agent claude-main --verdict PASS --evidence "Developer built the app in the IDE" --outside-agent true
 python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" record review-start --agent claude-main --independent false --reviewer claude-main --summary "Self-review of the diff"
@@ -135,15 +146,32 @@ Stage the Journal with every commit - the facts hook runs `git add <dir>/<branch
 stages only your own files. Stage it yourself if the hook did not (hook missing or failed). The
 commit's own `commit` Event is written after it and reaches the pushed Journal with the next one.
 
+## After the branch landed
+
+The Events after the last commit stay in the worktree's Journal file and in its shadow copy, and the guard
+refuses to remove either. Once the project's rules let you clean up, and the worktree has left the branch
+(`git switch --detach`), set them aside - it checks that nothing speaks against the landing of the branch's
+Journal, keeps a copy and prints its path:
+
+```bash
+git fetch --prune
+python "${CLAUDE_PLUGIN_ROOT}/journal/cli.py" set-aside --branch <branch> --head <reviewed SHA>
+```
+
+A deleted branch needs no `--head`. The answer says nothing about the branch's code: whether the branch itself
+may be deleted is another question. A `note` in it: check the name. Exit 4: a step failed, and nothing
+without a copy is gone: run it again. Exit 5: nothing was changed; report the reason, never remove the files
+another way.
+
 ## When the helper answers with an error
 
 | Exit | Do |
 |---|---|
 | 0 | use the printed id |
-| 2 | the Event was refused and nothing was written: fix the call (the message names the field and the allowed values) |
-| 3 | recording is off (this machine does not record here, or no Journal): do nothing, say nothing |
-| 4 | recording failed: warn the developer once, keep working, never start a second Journal; the helper adds a `gap` itself with the next good record |
-| 5 | `start` refused: the Journal exists (continue in it), or the default branch / detached HEAD |
+| 2 | the Event was refused and nothing was written: fix the call (the message names the field and the allowed values); `set-aside`: a wrong name or SHA, nothing was changed |
+| 3 | recording is off (this machine does not record here, or no Journal): do nothing, say nothing; `set-aside`: no Journal folder is known here and nothing was changed: report it |
+| 4 | recording failed: warn the developer once, keep working, never start a second Journal; the helper adds a `gap` itself with the next good record; `set-aside`: see above |
+| 5 | `start` refused: the Journal exists (continue in it), or the default branch / detached HEAD; or `set-aside` refused: see above |
 
 If Python itself could not run, record the span afterwards with `gap --from <last good id>`.
 

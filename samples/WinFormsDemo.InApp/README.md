@@ -16,6 +16,7 @@ You need:
   at `%LOCALAPPDATA%\Deskcheck\releases\<version>`. Below it is `<release>`. Its `samples\` folder holds this
   sample, its `runner\` folder the runner, its `nuget\` folder the adapter package the build takes.
 - Your license key, entered once on this PC: `& "<release>\runner\deskcheck.exe" license set <your key>`.
+  No key yet: sign up at https://account.deskcheck.pro/signup for the free Community License; the key comes by email.
 
 Copy `<release>\samples` to a folder of your own first (a build writes into the folder; a release `/deskcheck:setup`
 installed stays as it was installed), then build the application against the release, in a PowerShell window in

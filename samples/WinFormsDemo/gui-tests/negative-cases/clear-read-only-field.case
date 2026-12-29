@@ -1,0 +1,8 @@
+# case: clear-read-only-field
+# A NEGATIVE case: it must FAIL, exit 1. A read-only WinForms field takes no key, so `clear` leaves its text and names
+# it. It lives outside the suites; judge it with build\Test-NegativeCase.ps1.
+# expect-exit: 1
+# expect: clear 'edtFixed' - "fixed" is left
+include open-fields
+window FieldsWindow
+clear FieldsWindow edtFixed

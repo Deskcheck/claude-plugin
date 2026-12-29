@@ -17,8 +17,7 @@ out: ...`): whether the process had ended, the windows Windows marks as not resp
 the processor time the application used, who had the foreground and the free memory, then `it was still
 busy with, or hung by, the work before it` unless the process had ended. Windows' not-responding mark covers
 only the thread that owns the windows: for Delphi VCL, WinForms and WPF that is the thread the adapter answers
-on, for Swing (the event thread beside AWT's message thread) and Electron (a renderer process) it is not, so
-there "Windows did not mark" says nothing about the adapter's thread.
+on, for Swing (the event thread beside AWT's message thread) it is not, so there "Windows did not mark" says nothing about the adapter's thread.
 In the middle of a case - a `window` or `wait` that ran out, or a key whose application did not answer
 steadily - the clause `the application had stopped answering /locate (app hung or gone), so its main thread
 was still busy with, or hung by, the action before this wait` is followed by the same facts in parentheses,
@@ -26,6 +25,10 @@ read when that one ask ran out (`(when the ask ran out: ...)`), and then by what
 time covers that ask alone and is left out when the ask was refused at once. When the process had ended, the
 clause is only `the application had stopped answering /locate (when the ask ran out: its process had ended
 ...)`.
+The `win32`, `wpf`, `winforms` and `uia` adapters can answer while that thread is busy, so the runner asks the application's
+window too. Its silence means the same, a busy UI thread, and has words of its own: `the application answered /locate, but
+its window took no message within ...` at a case's start, `the application answered /locate, but its window took no message,
+so its main thread was busy with, or hung by, the work before this line` in the middle of a case.
 Measured on a consuming project's desktop: the case failed while a remote desktop client had the foreground
 and 0.6 GB of 7 GB was free, and passed in the next run of the suite.
 

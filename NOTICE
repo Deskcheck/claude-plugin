@@ -16,7 +16,7 @@ Each patch below changes the source of a third-party application that Deskcheck 
 distributed under that application's licence; its licence text is in LICENSES/. Apart from the context lines of
 these patches, short excerpts in their build tests and the Tiled patch's test fixture (listed below), none of the
 applications' own source is in the private source repository: each build script takes it from a clone of the application at the
-tag it names.
+tag it names. KeePassXC has no build script here yet; its build is made by hand from a clone at tag 2.8.0.
 
 apps/heidisql/deskcheck.patch
 HeidiSQL (https://github.com/HeidiSQL/HeidiSQL)
@@ -27,6 +27,11 @@ apps/innosetup/deskcheck.patch
 Inno Setup (https://github.com/jrsoftware/issrc)
 Licence: Inno Setup License
 Licence text: LICENSES/InnoSetup.txt
+
+apps/keepassxc/deskcheck.patch
+KeePassXC (https://github.com/keepassxreboot/keepassxc)
+Licence: GPL-2.0-only OR GPL-3.0-only
+Licence text: LICENSES/GPL-2.0.txt
 
 apps/novelwriter/deskcheck.patch
 novelWriter (https://github.com/vkbo/novelWriter)
@@ -64,11 +69,6 @@ print tests' two XPS printouts, notepad.xps and wordpad.xps
 Licence: Bitstream Vera Fonts licence and Arev Fonts licence; DejaVu changes in the public domain
 Licence text: LICENSES/DejaVu.txt
 
-apps/vscode/build.patch
-Code - OSS (https://github.com/microsoft/vscode)
-Licence: MIT
-Licence text: LICENSES/MIT-vscode.txt
-
 The Notepad++ plugin's source is Deskcheck's own. It is compiled against Notepad++'s plugin
 headers and Scintilla's headers, which build-app.ps1 takes from the Notepad++ clone, so a built DeskcheckNpp.dll,
 if it were distributed, would be under Notepad++'s licence. Deskcheck does not distribute it.
@@ -85,6 +85,14 @@ does not distribute it.
 apps/tiled/src/
 Tiled (https://github.com/mapeditor/tiled), for a built tilededitor.dll
 Licence: GPL-2.0-or-later
+Licence text: LICENSES/GPL-2.0.txt
+
+The KeePassXC glue's source is Deskcheck's own. It is compiled into KeePassXC.exe against KeePassXC's headers, so a built
+KeePassXC.exe, if it were distributed, would be under KeePassXC's licence. Deskcheck does not distribute it.
+
+apps/keepassxc/src/
+KeePassXC (https://github.com/keepassxreboot/keepassxc), for a built KeePassXC.exe
+Licence: GPL-2.0-only OR GPL-3.0-only
 Licence text: LICENSES/GPL-2.0.txt
 
 Third-party components shipped with Deskcheck

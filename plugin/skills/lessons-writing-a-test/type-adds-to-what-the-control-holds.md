@@ -17,8 +17,15 @@ A date edit (a DevExpress `TcxDateEdit`) ignores `Ctrl+A` altogether, so `Delete
 Empty it with `End` and then `Backspace`, one line per character of the text it holds, or with `Home`, `Shift+End` and
 `Delete`.
 
-Fix: empty the field first - with the application's own clear button where it has one, or as the sample's
-`edit-dialog-roundtrip` case does:
+Fix: empty the field first - with the application's own clear button where it has one, or with one `clear` line
+(from version 0.1.5 on), which presses `Backspace` once per character and then checks that the field is empty:
+
+```case
+clear EditDialog edtValue
+type EditDialog edtValue "After"
+```
+
+With an older version, as the sample's `edit-dialog-roundtrip` case does:
 
 ```case
 key EditDialog Ctrl+A

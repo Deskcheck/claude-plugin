@@ -36,10 +36,6 @@
     any other .vcxproj, or a CMakeLists.txt without Qt with add_executable(<name> WIN32, WIN32_EXECUTABLE TRUE or
     CMAKE_WIN32_EXECUTABLE ON (CMake comment lines are not read)
                                                         win32  over win32
-    a package.json (outside node_modules, not a packaged copy under resources\app) with a main or an index.js
-    beside it that names electron in dependencies, or only in devDependencies when its main file opens a
-    BrowserWindow, the package is private, or a script starts electron
-                                                        electron  over electron
     a pyproject.toml whose [project] dependencies or [tool.poetry.dependencies] name PyQt6 or PySide6 (also
     -Essentials, -Addons, -Qt6; names compared PEP 503 normalized, so pyside6_essentials matches)
                                                         python-qt  over python
@@ -59,8 +55,8 @@
   Google Test, Catch2, doctest, Boost.Test or the Microsoft C++ unit test framework; a .pro with QT += testlib or
   CONFIG += testcase; a Qt CMakeLists.txt that links Qt::Test or uses a C++ test framework, or whose executable is
   a console one linking no Qt GUI module (a tool on Qt6::Core); a CMakeLists.txt without Qt that has no WIN32
-  executable, or uses one of the C++ test frameworks above; a package.json without electron or without a main or
-  index.js, or one that does not parse; a pyproject.toml with
+  executable, or uses one of the C++ test frameworks above; a package.json (an Electron application among them:
+  the Electron adapter was removed in 0.1.5); a pyproject.toml with
   neither a Qt binding requirement nor a script module that imports tkinter (a library, a command-line tool, a
   test-only project that names pytest); a pom.xml with packaging pom; a Java build that names no JavaFX and has no
   Swing import or no main in src/main/java (a library, a Swing import only in src/test/java); a settings.gradle alone.
@@ -121,7 +117,8 @@ $ReasonQml = 'a Qt Quick (QML) application: the Qt adapter reads Qt Widgets'
 $ReasonQt5 = 'a Qt 5 application: the Qt adapter needs Qt 6'
 
 # Every file under $Dir, the skipped folders left out (Get-ChildItem -Recurse cannot prune them). A folder that
-# cannot be read is skipped, and a junction or folder link is never followed: it may lead back up the tree.
+# cannot be read is skipped, and a junction or link is never followed: a folder's may lead back up the tree, and a file's
+# may lead to another computer.
 # -InSource: $Dir is a Java source root, where out, build and target are package names, not build output.
 function Get-SourceFiles([string]$Dir, [switch]$InSource) {
     try { $items = @(Get-ChildItem -LiteralPath $Dir -Force -ErrorAction Stop) } catch { return }
@@ -137,7 +134,7 @@ function Get-SourceFiles([string]$Dir, [switch]$InSource) {
             if ($SubmodulePaths -contains $item.FullName) { continue }
             if ($InSource -or $SkipFolders -notcontains $item.Name) { Get-SourceFiles $item.FullName -InSource:$InSource }
         }
-        else { $item }
+        elseif (-not (Test-LinkItem $item)) { $item }
     }
 }
 
@@ -274,56 +271,6 @@ function Get-CMakeFacts([string]$Path) {
     # Qt module names are case-sensitive: Quick or Qml with no Widgets is a Qt Quick application.
     if ($text -cmatch '(\b|Qt\d)(Quick|Qml)\b' -and $text -cnotmatch '(\b|Qt\d)Widgets\b') { return @('qt', 'uia', $ReasonQml) }
     @('qt', 'qt')
-}
-
-# Whether a package.json folder is a member of an npm, Yarn or pnpm workspace: a folder above it, up to the project
-# root, holds a package.json with workspaces or a pnpm-workspace.yaml.
-function Test-WorkspaceMember($Folder) {
-    $dir = $Folder.Parent
-    while ($dir -and $dir.FullName.Length -ge $ProjectRoot.Length) {
-        if (Test-Path -LiteralPath (Join-Path $dir.FullName 'pnpm-workspace.yaml') -PathType Leaf) { return $true }
-        $json = Join-Path $dir.FullName 'package.json'
-        if (Test-Path -LiteralPath $json -PathType Leaf) {
-            try { $root = [IO.File]::ReadAllText($json) | ConvertFrom-Json } catch { $root = $null }
-            if ($root -and $root.PSObject.Properties['workspaces']) { return $true }
-        }
-        $dir = $dir.Parent
-    }
-    $false
-}
-
-# An Electron application: a package.json that names electron in dependencies or devDependencies and has a main
-# (the main process the adapter starts in). node_modules is skipped by the walk; a file that does not parse is none.
-function Get-PackageJsonFacts($File) {
-    # A packaged copy of an app (resources\app of a built or electron-builder output) is no second application.
-    $folder = $File.Directory
-    if ($folder.Name -eq 'app' -and $folder.Parent -and $folder.Parent.Name -eq 'resources') { return $null }
-    try { $doc = [IO.File]::ReadAllText($File.FullName) | ConvertFrom-Json } catch { return $null }
-    if (-not $doc) { return $null }
-    # No main: Electron starts index.js beside the package.json.
-    $main = if ($doc.PSObject.Properties['main'] -and [string]$doc.main) { [string]$doc.main } else { $null }
-    $indexJs = Join-Path $folder.FullName 'index.js'
-    if (-not $main -and -not (Test-Path -LiteralPath $indexJs -PathType Leaf)) { return $null }
-    $inDeps = $doc.PSObject.Properties['dependencies'] -and $doc.dependencies -and $doc.dependencies.PSObject.Properties['electron']
-    $inDev = $doc.PSObject.Properties['devDependencies'] -and $doc.devDependencies -and $doc.devDependencies.PSObject.Properties['electron']
-    if (-not ($inDeps -or $inDev)) { return $null }
-    if ($inDeps) { return @('electron', 'electron') }
-    # electron only in devDependencies: an npm library tests against it that way too. An application's main process
-    # opens a BrowserWindow; a main that opens none itself (it requires a window module) or is not built yet counts
-    # when a script starts electron (electron ., forge, builder, electron-vite) or the package is private (never
-    # published) and no workspace member (a workspace's private packages are its libraries too).
-    $mainFile = if ($main) { Join-Path $folder.FullName $main } else { $indexJs }
-    if ((Test-Path -LiteralPath $mainFile -PathType Leaf)) {
-        try { $code = [IO.File]::ReadAllText($mainFile) } catch { $code = '' }
-        if ($code -match '\bBrowserWindow\b') { return @('electron', 'electron') }
-    }
-    if ($doc.PSObject.Properties['private'] -and $doc.private -eq $true -and -not (Test-WorkspaceMember $folder)) { return @('electron', 'electron') }
-    if ($doc.PSObject.Properties['scripts'] -and $doc.scripts) {
-        foreach ($p in $doc.scripts.PSObject.Properties) {
-            if ([string]$p.Value -match '(^|[\s&;|(])(electron|electron-forge|electron-builder|electron-vite)(\s|$)') { return @('electron', 'electron') }
-        }
-    }
-    $null
 }
 
 # The Qt 6 binding distributions, by their PEP 503 normalized names (lower case, each run of - _ . one -).
@@ -506,7 +453,6 @@ function Get-Facts($File) {
     if ($File.Name -eq 'CMakeLists.txt') { return Get-CMakeFacts $File.FullName }
     if ($File.Name -eq 'pyproject.toml') { return Get-PyprojectFacts $File }
     if ($File.Name -in @('pom.xml', 'build.gradle', 'build.gradle.kts')) { return Get-JavaFacts $File }
-    if ($File.Name -eq 'package.json') { return Get-PackageJsonFacts $File }
     switch ($File.Extension.ToLowerInvariant()) {
         '.dproj' { return Get-DprojFacts $File }
         '.dpr' { return Get-DprFacts $File }
@@ -563,25 +509,35 @@ function Test-DemoName([string]$Name) {
     $Name -cmatch '(?<![A-Za-z])(?:[Dd]emos?|[Tt]ests?|[Ss]amples?)(?![a-z])|(?<![A-Za-z])(?:DEMOS?|TESTS?|SAMPLES?)(?=$|[^A-Za-z]|[A-Z][a-z])|(?<=[a-z0-9])(?:Demos?|Tests?|Samples?)(?![a-z])'
 }
 
-# Whether the exe a Delphi project builds already exists: beside the project or in its DCC_ExeOutput folder.
+# Whether the exe a Delphi project builds already exists: beside the project or in its DCC_ExeOutput folder. A
+# DCC_ExeOutput on another computer (\\server\share) is not asked: the project file, not the developer, names that
+# computer, a look there signs in to it with the developer's account, and one that is off holds the scan up. For the
+# same reason an output behind a link inside the project is not asked. A drive that is not there, or a value that is no
+# path, has no exe: IO.File.Exists says so, where Join-Path and Test-Path throw.
 function Test-DelphiExeExists($File, $Xml) {
     $dir = $File.DirectoryName
     $main = if ($Xml) { @(Get-Values $Xml 'MainSource' | Where-Object { $_ })[0] } else { $null }
     $name = if ($main) { [IO.Path]::GetFileNameWithoutExtension($main) } else { [IO.Path]::GetFileNameWithoutExtension($File.Name) }
-    $folders = @($dir)
+    $folders = @('')
     if ($Xml) {
         foreach ($o in @(Get-Values $Xml 'DCC_ExeOutput' | Where-Object { $_ })) {
             foreach ($platform in @('Win32', 'Win64')) {
                 foreach ($config in @('Debug', 'Release')) {
                     $out = ($o -replace '(?i)\$\(Platform\)', $platform) -replace '(?i)\$\(Config\)', $config
-                    # An absolute DCC_ExeOutput is where the exe goes; only a relative one is under the project.
-                    $folders += $(if ([IO.Path]::IsPathRooted($out)) { $out } else { Join-Path $dir $out })
+                    $folders += $out.Trim().Replace('/', '\')
                 }
             }
         }
     }
     foreach ($folder in $folders) {
-        if (Test-Path -LiteralPath (Join-Path $folder ($name + '.exe')) -PathType Leaf) { return $true }
+        if ($folder.StartsWith('\\')) { continue }
+        # \out is on the project's drive, not on this process's.
+        if ($folder.StartsWith('\')) { $folder = [IO.Path]::GetPathRoot($dir).TrimEnd('\') + $folder }
+        # An absolute DCC_ExeOutput is where the exe goes; only a relative one is under the project.
+        try { $exe = [IO.Path]::GetFullPath([IO.Path]::Combine($dir, $folder, $name + '.exe')) } catch { continue }
+        $inside = $ProjectRoot.TrimEnd('\') + '\'
+        if ($exe.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase) -and (Get-LinkPart $ProjectRoot $exe.Substring($inside.Length))) { continue }
+        if ([IO.File]::Exists($exe)) { return $true }
     }
     $false
 }
@@ -616,6 +572,8 @@ foreach ($c in $sorted) { $c.Remove('_demo'); $c.Remove('_rank') }
 # project's deskcheck.toml: Deskcheck work done elsewhere that setup names before it starts from zero. One
 # git cat-file reads every ref; not a git repository, or git missing, gives none.
 function Get-DeskcheckTomlBranches([string]$Root) {
+    $git = @(Find-ProgramOnPath 'git')
+    if (-not $git.Count) { return @() }
     # A warning git writes on stderr ('ignoring broken ref') must not end the list: 'Stop' (the script's) turns the
     # redirected stderr line into a terminating error.
     $ErrorActionPreference = 'Continue'
@@ -628,20 +586,20 @@ function Get-DeskcheckTomlBranches([string]$Root) {
     try {
         try { [Console]::OutputEncoding = $utf8 } catch { }
         $global:OutputEncoding = $utf8
-        $prefix = & git -C $Root rev-parse --show-prefix 2>$null
+        $prefix = & $git[0] -C $Root rev-parse --show-prefix 2>$null
         if ($LASTEXITCODE -ne 0) { return @() }
-        $current = & git -C $Root symbolic-ref -q HEAD 2>$null
+        $current = & $git[0] -C $Root symbolic-ref -q HEAD 2>$null
         # The current branch's upstream stays in: a teammate may have pushed the setup there while this clone's
         # branch is behind and has no deskcheck.toml yet; setup then offers git pull, not a switch.
         # Full names (refs/remotes/origin/HEAD is a pointer, not a branch); shown without refs/heads/ or refs/remotes/.
-        $refs = @(& git -C $Root for-each-ref '--format=%(refname)' refs/heads refs/remotes 2>$null |
+        $refs = @(& $git[0] -C $Root for-each-ref '--format=%(refname)' refs/heads refs/remotes 2>$null |
                 Where-Object { $_ -and $_ -ne $current -and $_ -notmatch '^refs/remotes/[^/]+/HEAD$' })
         if ($LASTEXITCODE -ne 0 -or $refs.Count -eq 0) { return @() }
         $path = ([string]$prefix).Trim() + 'deskcheck.toml'
         # Windows PowerShell may put a byte order mark before the first line it pipes into git, whatever
         # $OutputEncoding says (measured), so the first line is a throwaway one and its answer is skipped.
         $lines = @('-') + @($refs | ForEach-Object { $_ + ':' + $path })
-        $answers = @($lines | & git -C $Root cat-file --batch-check 2>$null)
+        $answers = @($lines | & $git[0] -C $Root cat-file --batch-check 2>$null)
         if ($LASTEXITCODE -ne 0 -or $answers.Count -ne $lines.Count) { return @() }
         @(for ($i = 0; $i -lt $refs.Count; $i++) {
                 if ($answers[$i + 1] -match ' blob \d+$') { $refs[$i] -replace '^refs/(heads|remotes)/', '' }
@@ -658,11 +616,11 @@ $doc = [ordered]@{
     schema     = 'deskcheck.project-facts/3'
     status     = if ($sorted.Count -gt 0) { 'found' } else { 'no_source' }
     candidates = $sorted
-    deskcheck_toml_branches = @(Get-DeskcheckTomlBranches $ProjectRoot)
+    deskcheck_toml_branches = @(Invoke-WithProgramSearch { Get-DeskcheckTomlBranches $ProjectRoot })
 }
 [Console]::Out.Write((ConvertTo-AsciiJson (ConvertTo-Json -InputObject $doc -Depth 6)) + "`n")
 if ($sorted.Count -eq 0) {
-    Write-Envelope 'setup.no_source' 'no application source here (.dproj, .dpr, .csproj, .vcxproj, .pro, a Qt or WIN32 CMakeLists.txt, an Electron package.json, a Python GUI pyproject.toml, or a Java pom.xml, build.gradle or build.gradle.kts); Deskcheck tests an application whose source is in the project' ([ordered]@{ project_root = $ProjectRoot })
+    Write-Envelope 'setup.no_source' 'no application source here (.dproj, .dpr, .csproj, .vcxproj, .pro, a Qt or WIN32 CMakeLists.txt, a Python GUI pyproject.toml, or a Java pom.xml, build.gradle or build.gradle.kts); Deskcheck tests an application whose source is in the project' ([ordered]@{ project_root = $ProjectRoot })
     exit 1
 }
 exit 0

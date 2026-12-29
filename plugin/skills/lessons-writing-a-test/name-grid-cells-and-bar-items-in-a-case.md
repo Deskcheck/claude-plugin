@@ -31,6 +31,8 @@ or wheels the list to it with real input, so write no scroll of your own. It wor
 name in two groups) fails as ambiguous: click another item, or ask the application for a distinct caption. A list view
 on a tab that is not open answers `control_not_found`, so open the tab first. To assert that an item exists, use
 `assert content <Form>.<list>.matches["<caption>"] == 1` where the adapter reports `content`; the UIA adapter does not.
+A button of a Delphi `TCategoryButtons` is named the same way; one in a collapsed category fails until a click opens the
+category. `assert content` does not read a `TCategoryButtons`.
 
 **A check-box cell** reads as its editor's display text, so `cell[N,C]` of a check-box column reads the column's own
 `DisplayChecked` and `DisplayUnchecked` where the application sets them, and where it does not, a ticked box was seen to

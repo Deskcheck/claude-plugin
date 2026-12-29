@@ -21,7 +21,9 @@ arguments in a JSON file (write it with the Write tool under `%LOCALAPPDATA%\Des
 its message and the log. Before saying that an administrator prompt comes, run
 `Invoke-DeskcheckElevated.ps1 -Phase <phase> -Check` (it runs nothing; each step that announces one gives
 the command): `elevated` true means Claude Code itself runs elevated (started from an administrator
-terminal), so no UAC prompt shows: say "this runs elevated already, no administrator prompt" instead. Every
+terminal), so no UAC prompt shows: say "this runs elevated already, no administrator prompt" instead, and
+that the project's runner (`.deskcheck\bin\deskcheck.exe`), which several steps start to read the project's
+settings, then runs with administrator rights too; from a normal terminal it does not. Every
 step below that names an administrator prompt means one unless `-Check` answered `elevated` true.
 `exit_code` not 0 and `result` null: the phase stopped unexpectedly; show the log's last lines.
 `setup.elevation_declined` (the prompt was cancelled): nothing changed; ask with
@@ -29,11 +31,14 @@ step below that names an administrator prompt means one unless `-Check` answered
 `[fleet.groups.<g>]` (`details.storage`, as written) is not a single-quoted absolute folder on a fixed drive
 this machine has; tell the developer to fix that key in the machine file, then run this skill again.
 `setup.machine_file_unreadable`: the machine file could not be read or a key in it is not a value setup can
-use; report the message, nothing changed. `setup.machine_untrusted`: a file or folder under the
-machine folder (`details.reason` names it) is owned by another account or is a junction or link, so another
-account may have put it there; report the message, nothing changed; the developer removes it or makes
-Administrators its owner, then runs this skill again. The fleet's scripts come from the Deskcheck source: the
-installed release of the plugin's version (`%LOCALAPPDATA%\Deskcheck\releases\<version>`), or a Deskcheck
+use, or the plugin's own `setup/record-rules.json` is missing or cannot be used (the message names the file;
+the remedy is to reinstall the plugin); report the message, nothing changed. `setup.machine_untrusted`: a
+file or folder under the machine folder (`details.reason` names it) is owned by another account, is a
+junction or link, or its owner cannot be read, so another account may have put it there; report
+the message, nothing changed; the developer does what the message says, then runs this skill again. Never
+remove, rename or take over that path yourself: it may be another account's fleet. The fleet's scripts come
+from the Deskcheck source: the installed release of the plugin's version
+(`%LOCALAPPDATA%\Deskcheck\releases\<version>`), or a Deskcheck
 clone. An elevated phase may run as another account, whose profile has no release: give every arguments JSON
 `"DeskcheckRoot": "<source>"`, the `source` that `Install-DeskcheckRunner.ps1 -ProjectRoot . -Mode Show`
 names. `setup.no_deskcheck_source` (a Show refuses it before any prompt: neither a release nor a clone):
@@ -47,7 +52,7 @@ state; after a restart, ask again.
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Get-DeskcheckFleetState.ps1" -ProjectRoot "<project root>" [-Group "<group>" [-NewGroup]]
+   powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Get-DeskcheckFleetState.ps1" -ProjectRoot "<project root>" [-Group "<group>" [-NewGroup] [-DisplayLanguage <tag>]]
    ```
 
    The lane group. The first run has no `-Group`. `project_group` not null: the project is in that group's
@@ -125,24 +130,35 @@ state; after a restart, ask again.
    new program; report its `message` and `details.path`, and stop. Installed: the running Claude Code does
    not see a new Python, so the host rule would stay off through the build, the lanes and the first VM run.
    Say to restart Claude Code now and then run `/deskcheck:golden` again (`/deskcheck:setup` when it called
-   this skill), which goes on from here; stop.
+   this skill), which goes on from here; stop. Name the chosen group and any asked display language in what
+   you tell the developer to type: the new session knows neither.
 
-   `this_project_in_golden` true and no Windows refresh
-   asked for: the golden holds this project; say so and go to step 6. Its `details.notice` `versions unknown,
-   upgrade offered` (the project's `prerequisites.json` is schema 1, so it got Deskcheck's pinned database
-   versions): say so and offer the upgrade to schema 2 (the `setup` skill's step 2); it is not a reason to
+   `-DisplayLanguage <tag>` (a named group only): a display language is asked for this run, because the
+   developer named one or the lanes skill sent you here with it (step 4 says when). Give the tag to this
+   script too, on the group's run: its `language` then judges the golden for that tag, and `language.asked`
+   repeats it (`null` when a tag was named: run it again with the tag). `language.ask` `golden`: ask now with
+   `AskUserQuestion` in which Windows display language the group's lanes are to run (`None - keep en-US
+   (Recommended)`, Other: a tag such as `uk-UA`), because the golden gets only that language's pack and
+   another language later costs a second build; a tag: run this script again with it; `None`: go on without
+   one. Any other `language.ask`: ask nothing here. `language.wanted` is the group's language, asked or
+   recorded (`null`: none, en-US); `this_project_in_golden` is false while the golden lacks it.
+   `setup.display_language_default_group`: the default group runs en-US; offer a named group.
+
+   `this_project_in_golden` true and no Windows refresh asked for: the golden holds this project and the
+   group's language; say so and go to step 6. Its `details.notice` `versions unknown, upgrade offered` (the
+   project's `prerequisites.json` is schema 1, so it got Deskcheck's pinned database versions): say so and
+   offer the upgrade to schema 2 (the `setup` skill's step 2); it is not a reason to
    build. `details.differences` lists what differs from the golden's record (`engine` or `other`, `recorded`,
    `asked`): show them. `recorded` null is a new entry (or a schema-1 engine recorded before the golden read
    its version); `changed` names the rest: `client`, `how or installer`, `dropped` (the file no longer names
    it; `asked` null), `unknown engine` (a misspelled engine, which the golden refuses: fix the name) and
    `gui_user` (the project now asks another `gui_user` than its golden gave it, `standard` or
    `administrator`: the rebuild changes the console account's membership).
-   `changed` `language_pack`: the group's display language (the plan's `-DisplayLanguage`, else the group's
-   `display_language`) needs a Windows language pack (`asked`, its
-   tag, in a `[fleet.language_packs.<tag>]` table of the machine file) that this golden does not hold; the
-   build installs it (step 4's `quiet-and-base`, which installs every table's pack), on a fresh build VM
-   when the kept one was already patched (step 4's `rebuild`). A pack no
-   `display_language` of the group needs (none, or `en-US`) is no difference.
+   `changed` `language_pack`: the group's display language (`language.wanted`) needs a Windows language pack
+   (`asked`, its tag) that this golden does not hold; the build installs it from the machine file's
+   `[fleet.language_packs.<tag>]` table (step 4's `quiet-and-base`, which installs that pack alone), on a
+   fresh build VM when the kept one may be patched already (step 4's `rebuild`). `language.pack_table`
+   `absent` or `unreadable`: step 4's plan refuses until the developer adds or fixes that table.
    `changed` `ansi_code_page`: the project's `ansi_code_page` in its default application's table (`asked`;
    that table is `[app]` of `deskcheck.toml`, or `[apps.<default>]` in a project with `[apps]` - the one
    `[apps] default` names, or the only `[apps.<name>]` table -, never an `[app]` table beside `[apps]`) needs
@@ -181,7 +197,8 @@ state; after a restart, ask again.
    ```
 
    `restart_needed` in its `result`, or `status` `restart`: say to restart Windows and sign in again, then
-   run `/deskcheck:golden` again, which goes on from here; stop.
+   run `/deskcheck:golden` again, which goes on from here, with the chosen group and any asked display
+   language named in what you tell the developer to type; stop.
 3. **The Windows image.** Only when there is no build VM (`build_vm` null), step 4's plan needs
    `source_vhd`, or the developer asked to refresh Windows. The guest is Windows Server, from the Microsoft
    Evaluation Center: the Windows Server evaluation as a VHD (not the ISO, not a `.vhdx`:
@@ -195,14 +212,31 @@ state; after a restart, ask again.
    powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Get-DeskcheckServerVhd.ps1" -Mode Write [-Destination "<folder>"]
    ```
 
-   Show names the VHD the golden is built from (`windows`, Windows Server 2022), its `size_bytes` and the
-   `path` it goes to; `present`: that file is there already (with no `-Destination`, also a `*.vhd` of the
-   right size in the Downloads folder), take `path`. `download`: ask once with
+   Show names the VHD the golden is built from (`windows`, Windows Server 2022), its `size_bytes`, its
+   `sha256` and the `path` it goes to; `present`: that file is there already, with the right size and SHA-256
+   (with no `-Destination`, also a `*.vhd` in the Downloads folder that has both; one of the right size and
+   other bytes is passed over), take `path`. Show reads such a file to hash it, which takes minutes for 10 GB:
+   run it in the background and wait for it. `download`: ask once with
    `AskUserQuestion`, the download offered first: download it now (one command, the second above, run in
-   the background since 10 GB outlives any tool time-out; its size is checked), or give the path of a VHD
+   the background since 10 GB outlives any tool time-out; its size and SHA-256 are checked),
+   or give the path of a VHD
    the developer already has. Write removes a `.part` an earlier run left first. `downloaded`: take `path`.
-   `setup.download_failed` or `setup.vhd_size_mismatch` (nothing is left behind): report the message and
-   ask for the path of a VHD downloaded by hand from the Evaluation Center (the ISO is not it).
+   `setup.download_failed` or `setup.vhd_size_mismatch` (nothing is left behind, but a `.part` another
+   program holds open: stderr names it, and the next Write removes it first): report the message and
+   ask for the path of a VHD downloaded by hand from the Evaluation Center (the ISO is not it). But a
+   `setup.download_failed` whose message says the file at the destination, or the download's `.part`, could
+   not be read keeps that file: say to close what holds it open (a browser still writing it, say), then run
+   Show again.
+   `setup.vhd_hash_mismatch`: the bytes are not the evaluation VHD's. With `details.kept` true, Show or Write
+   refused a file that was there already at `details.path`, and that file is kept: say it is not the
+   evaluation VHD (damaged, replaced or another file), and ask with `AskUserQuestion` whether to delete it
+   (then run Write) or to run Show and Write again with `-Destination "<folder>"` elsewhere. With
+   `details.kept` false, Write refused its own download, the `.part` at `details.path`, and removed it (one
+   another program holds open stays: stderr names it, and the next Write removes it first): report the message
+   and ask for the path of a VHD downloaded by hand, as above; Microsoft may
+   have replaced the file behind the link, which is for the maintainer to measure again (the size and
+   SHA-256 pinned in `Get-DeskcheckServerVhd.ps1`). A VHD the developer gives by path is not checked
+   against this hash; the golden is built for Windows Server 2022 (build 20348).
    `setup.vhd_no_space` (nothing is fetched, nothing is left behind): the drive of `details.destination`
    (by default `%LOCALAPPDATA%\Deskcheck\downloads`, usually on C:) has less than `details.needed_bytes`
    free, the VHD and a margin; say so, and run Show and Write again with `-Destination "<folder>"` on a
@@ -214,7 +248,8 @@ state; after a restart, ask again.
    it has. The VHD file the build VM was
    made from resumes it, not a refresh: to refresh Windows from that same file, say to remove the build VM
    (`build_vm`'s name) in Hyper-V Manager and its folder, which holds its disk, by hand first; or use a new
-   download (delete the file at Show's `path` first: a file there of the right size is not fetched again).
+   download (delete the file at Show's `path` first: a file there of the right size and SHA-256 is not
+   fetched again).
    When that `path` is in the developer's Downloads folder (their own browser download), do not delete it:
    ask with `AskUserQuestion` first, or run Show and Write with `-Destination "<folder>"` elsewhere.
 4. **The plan.**
@@ -229,8 +264,9 @@ state; after a restart, ask again.
    `setup.display_language_not_in_golden` sent you here with it. The golden then holds its language pack (the
    plan's `quiet-and-base` installs it when the golden lacks it) and Write records `display_language` in the
    group's table, which the lanes skill uses. `setup.display_language_default_group`: the default group runs
-   en-US; offer a named group. `setup.display_language_no_pack`: the machine file has no
-   `[fleet.language_packs.<tag>]` table for it (the message names it); the developer adds it, with the cabs
+   en-US; offer a named group. `setup.display_language_no_pack`: the pack of the asked or recorded language
+   must be installed, and the machine file has no `[fleet.language_packs.<tag>]` table for it (the message
+   names it); the developer adds it, with the cabs
    on a local volume (the elevated phase does not see mapped network drives), then runs this again.
    `setup.display_language_differs`: the group's finished lanes were made in another language; show its
    remedy, as given. `needs` names `source_vhd` and there is no `-SourceVhd` yet (a build VM left half
@@ -263,9 +299,10 @@ state; after a restart, ask again.
    language pack; its `reason` says which. For the system locale its `recorded` and `asked` are cultures
    (`en-US`, `uk-UA`) and its `reason` names the projects' ANSI code pages; the locale is set only when the
    build VM is made, so it needs the same rebuild. For a language pack `recorded` lists the languages the
-   golden holds and `asked` is the pack's tag: Windows takes a language pack only before its cumulative
-   update, and the kept build VM was patched by an earlier build, so the pack goes in on a fresh build VM, the
-   same rebuild. A no: stop, nothing changed.
+   kept build VM holds and `asked` is the pack's tag: Windows takes a language pack only before its cumulative
+   update, and the kept build VM may be patched already (by an earlier build, or by one that stopped in
+   its patch or later), so the pack goes in on a fresh build VM, the same rebuild. A no: stop, nothing
+   changed.
 
    `system_locale` is the guest's system locale, the culture of the one ANSI code page the projects ask for
    (`ansi_code_page` in the default application's table of their `deskcheck.toml`), `en-US` when none does.
@@ -274,9 +311,10 @@ state; after a restart, ask again.
    `en-US`: the plan says so on stderr in a line starting `warning:`; report it (running this skill from that
    project records its code page; a golden built from another project keeps that record without one).
 
-   A `quiet-and-base` step whose `does` starts with `the language pack` installs the machine file's Windows
-   language packs first (`[fleet.language_packs.<tag>]`; the lanes phase sets the display language): say
-   which. A pack must match the image's Windows build (Windows Server 2022, build 20348).
+   A `quiet-and-base` step whose `does` starts with `the language pack` installs the Windows language pack
+   of the group's display language first (`[fleet.language_packs.<tag>]` of the machine file; the lanes
+   phase sets the display language): say which. A pack must match the image's Windows build (Windows
+   Server 2022, build 20348).
 
    `time_zone` is the guest's time zone: this host's Windows time zone (`Get-TimeZone`), so the guest's logs
    and screens read the host's clock. It is set when the build VM is made; a kept build VM keeps its own.
@@ -308,11 +346,9 @@ state; after a restart, ask again.
      (`details.known` lists them). The developer corrects
      `ansi_code_page` in the default application's table.
    - `setup.language_pack_invalid`: a `[fleet.language_packs.<tag>]` table of the machine file
-     (`details.machine_file`) cannot be read, or a cab it names is not there or not its SHA-256; the
-     message names the table or the file. Every golden build of the machine, for any lane group, reads every
-     such table. The developer fixes the table or puts the right file there (on a local volume: the elevated
-     phase does not see mapped network drives), or removes the table when no lane group needs that language,
-     then runs this again.
+     (`details.machine_file`) cannot be read, or a cab of the pack this group needs is not there or not its
+     SHA-256; the message names the table or the file. The developer fixes the table or puts the right file
+     there (on a local volume: the elevated phase does not see mapped network drives), then runs this again.
    - `setup.runner_missing`: this project's runner (`details.runner`) is not there, so its code page cannot
      be read. Run the `setup` skill's step 4 here (`details.remedy`), then this again.
    - `setup.config_unreadable`: this project's runner could not read its configuration; `details.what`
@@ -349,8 +385,10 @@ state; after a restart, ask again.
    run again without `-SourceVhd` to resume it. A `message` that says the build VM was left half made (no
    step noted) is the exception: it cannot resume, so ask step 4's `replace_build_vm` question and run again
    with `-Replace`.
-6. **Hand over.** Called from `setup`: go on with `/deskcheck:lanes`. Otherwise say that `/deskcheck:lanes`
-   creates the VMs next (again, when this run removed them), for the same group; a new group gets its
+6. **Hand over.** A display language was asked for this run: give the lanes skill that tag too (it is not
+   recorded yet when the golden held the language already and nothing was built), or the answer `None`.
+   Called from `setup`: go on with `/deskcheck:lanes`. Otherwise say that `/deskcheck:lanes` creates the
+   VMs next (again, when this run removed them), for the same group; a new group gets its
    `[fleet.groups.<g>]` table (golden and `ip_block`) from this run, and its processors per VM are asked
    there. A project now in the goldens of two groups runs in the one its `deskcheck.toml` pins. When this
    run's group is the default group, ask nothing: say that the project runs there unpinned, and that removing

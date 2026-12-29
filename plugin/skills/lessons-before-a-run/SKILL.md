@@ -35,6 +35,9 @@ first fleet line: a line here is only the lesson's summary, and its file holds w
   adapter's define fails like a product defect; scan it as UTF-16.
 - [Read the fixture and catalogue headers first](read-fixture-and-catalogue-headers-first.md) - they hold
   what earlier sessions already paid lanes to learn.
+- [A database overwritten by hand needs
+  `deskcheck db adopt`](a-database-overwritten-by-hand-needs-db-adopt.md) - without the runner's marker the
+  restore is refused; the developer claims it, never the agent.
 - [Know the expected case count](know-the-expected-case-count.md) - derive it from the enrolment, since a
   partial gate can still print a pass.
 - [Send every GUI action to the fleet](gui-work-goes-to-the-fleet.md) - dumps, demos and one-off launches

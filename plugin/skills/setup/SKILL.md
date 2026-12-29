@@ -128,7 +128,7 @@ re-run asks such a question again only while its check still finds the action no
    `setup.release_swap_failed`: show its `message` (it says where the old folder is) and stop.
 
    The runner is not checked here: step 4 puts it into the project from the release (or builds it from a
-   clone), and its `deskcheck --version` must print 0.1.4 or later. A runner already on PATH changes nothing;
+   clone), and its `deskcheck --version` must print 0.1.5 or later. A runner already on PATH changes nothing;
    this skill never uses it. List the parts:
 
    <!-- allowed: powershell -NoProfile -ExecutionPolicy Bypass -File -->
@@ -296,8 +296,8 @@ re-run asks such a question again only while its check still finds the action no
    in its own lib folder and stops later, with E2202 or F1026 naming the first component package or unit
    outside it.
    Every other technology's test build is its own section's
-   **Build** line in `adapters.md` (a CMake configure with `-DDESKCHECK=ON`, `dotnet build -c Deskcheck`,
-   the Electron packaging), not the base build with a part added.
+   **Build** line in `adapters.md` (a CMake configure with `-DDESKCHECK=ON`, `dotnet build -c Deskcheck`),
+   not the base build with a part added.
 
    Build that base configuration once, as "The build" composes it, before any Deskcheck change, and confirm
    the exe it produces exists. A base build that fails: show the compiler's output, say that it fails
@@ -428,14 +428,15 @@ re-run asks such a question again only while its check still finds the action no
    rules for every technology (a branch `deskcheck-setup`, a test configuration of its own under the
    `DESKCHECK` define, the adapter referenced through `DESKCHECK_ROOT`, the diff before any write, at most
    three build fixes) and the section of the candidate's `technology`: `delphi-vcl`, `delphi-fmx`, `wpf`,
-   `winforms`, `win32`, `qt` or `electron`. The `python` and `java` candidates follow the text below, which
+   `winforms`, `win32` or `qt`. The `python` and `java` candidates follow the text below, which
    `adapters.md` points to. `python` (a `python-qt` or `python-tk` candidate): the in-app Python adapter, as
    `adapters/python/README.md` in the source describes. Copy its `deskcheck_adapter` folder into the test
    build and call its `start(root, namer)` once on the GUI thread, after the Tk root or the `QApplication`
    exists; the namer (a function from a widget to a name or `None`) names the windows and the controls a suite
    needs, the main window among them. A Tk application can take the start call and the namer in a plugin of
    its own, a Qt one in a small patch with the namer in a module beside it; either way step 4 launches it
-   through a start script. `java` (a `java-javafx` or `java-swing`
+   through a start script. Files copied into the project itself are
+   recorded, as `adapters.md` rule 7 says. `java` (a `java-javafx` or `java-swing`
    candidate): the in-app Java adapter, as `adapters/java/README.md` in the source describes. The
    application's source does not change: the test build gets the adapter's jar, and the launcher main
    `dev.deskcheck.adapter.Launch` starts the adapter, then the application's own `main` (a JavaFX
@@ -477,12 +478,13 @@ re-run asks such a question again only while its check still finds the action no
        The key is theirs to type: never ask for it in the chat, never run `license set` with it yourself,
        never put it in a file. Ask with `AskUserQuestion` whether it is done, with the options `entered`,
        `no key yet` and `stop`; a key the developer pastes into the chat anyway is not repeated, not used,
-       and the developer is told to enter it in their own window. `no key yet`: a free Community License or
-       any other key is issued on request through license@deskcheck.pro (the contact on
-       https://deskcheck.pro); stop. A machine with no person at it (a build agent) sets
-       `DESKCHECK_LICENSE_KEY` instead. After `entered`, run `license status --json` again; still `no_key`
-       means `license set` stored nothing (it was refused with a `license:` line, or ended with exit 3, the
-       key could not be stored): ask for the line it printed, report it, and stop.
+       and the developer is told to enter it in their own window. `no key yet`: say this and stop: a free
+       Community License for one named person: sign up at https://account.deskcheck.pro/signup, the key comes
+       by email. Licenses for approved open-source projects and for beta testers, and purchase, are on request
+       (license@deskcheck.pro). Run setup again when the key is there. A machine with no person at it
+       (a build agent) sets `DESKCHECK_LICENSE_KEY` instead. After `entered`, run `license status --json`
+       again; still `no_key` means `license set` stored nothing (it was refused with a `license:` line, or
+       ended with exit 3, the key could not be stored): ask for the line it printed, report it, and stop.
      - `unreachable`: the license service could not be reached; report the `state:` line of
        `deskcheck license status` and stop: the developer runs setup again when the service answers.
      - `too_many_attempts`: report it and stop without another check (each check counts as an attempt):
@@ -497,7 +499,7 @@ re-run asks such a question again only while its check still finds the action no
      - `revoked`: report the `state:` line of `deskcheck license status` and stop.
    - The project: `init` runs only when there is no `deskcheck.toml`; with one, skip it and say so. The
      main window's id is the one its adapter gives it (`adapters.md`, "Ids": a form's `Name`, a WPF window's
-     `x:Name` or class, a Qt `objectName`, a Win32 window's class or namer, the Electron adapter's `Main`);
+     `x:Name` or class, a Qt `objectName`, or a Win32 window's class or namer);
      only a window that `uia` drives gets an alias by its title in `[windows]` of `deskcheck.toml`, and the
      in-app adapters refuse that table. Ask when unsure. A `python` candidate: `<exe>` is a renamed copy of
      the build's `pythonw.exe`, and its start script goes in `[app] args` of `deskcheck.toml` after `init`, as
@@ -530,6 +532,36 @@ re-run asks such a question again only while its check still finds the action no
      folders with their README files, and three lines it appends to the project's root `.gitignore`
      (`deskcheck.local.toml`, `.deskcheck/` and the artifacts folder, `gui-tests/artifacts/`; a line already
      there is not added twice).
+
+     With `init` skipped, check these lines: without them git takes the run output, the databases and backups
+     under `.deskcheck/` and this machine's own settings with the next commit. Run, in the folder that holds
+     `deskcheck.toml`:
+
+     ```
+     git check-ignore --no-index deskcheck.local.toml .deskcheck/x <artifacts>/x
+     ```
+
+     `<artifacts>` is the folder `artifacts` beside a folder of `cases` of
+     `deskcheck config --resolved --json` (`gui-tests/artifacts` for `gui-tests/cases`), one path for each; a
+     wildcard stays as written, in quotes. The command prints every path git ignores, and ends with exit 1
+     when it prints none; a path it does not print is missing. Exit 128 with `not a git repository`: say so
+     and go on; any other refusal: report it. Show the missing lines (`deskcheck.local.toml`, `.deskcheck/`,
+     `/<artifacts>/`; with a `[journal]` table, those of the next paragraph) and ask once with
+     `AskUserQuestion` whether to add the missing lines to the `.gitignore` in that folder; none missing: say
+     so. After a yes add them on lines of their own, keep every line that is there, and run the command again:
+     it prints every path now. After a no, go on, and say what the next commit can take.
+
+     A project with a `[journal]` table keeps its Journal in git, in `<journal>`: the table's `dir`, by
+     default `.deskcheck/journal`. When that folder lies under `.deskcheck/`, its lines are `.deskcheck/*` and
+     `!<journal>/` in place of `.deskcheck/`, which hides the Journal from git; a `.deskcheck/` that is there
+     already is shown and replaced with the same question. Afterwards
+     `git check-ignore --no-index <journal>/x` prints nothing; when it prints the path, a rule still hides the
+     Journal (a deeper folder, a rule in a folder above): show `git check-ignore -v --no-index <journal>/x` to
+     the developer and go on.
+
+     An ignore line does nothing for a file git already tracks. Run
+     `git ls-files -- deskcheck.local.toml .deskcheck '<artifacts>/*'`: name each file it prints outside
+     `<journal>`, say that git keeps taking its changes, and leave `git rm --cached` to the developer.
 
      `--adapter` is the candidate's `adapter`. An exe that needs the files beside it (any test build but a
      .NET one) gets `folder` in `[app]`, as `adapters.md` rule 6 says, so a VM receives the whole folder.
@@ -906,14 +938,21 @@ re-run asks such a question again only while its check still finds the action no
    powershell -NoProfile -ExecutionPolicy Bypass -File "${CLAUDE_PLUGIN_ROOT}/setup/Invoke-DeskcheckElevated.ps1" -Phase record -ArgumentsPath "<arguments json>"
    ```
 
-   `<run record>` is the passed run's `.deskcheck\runs\<run-id>.json`. `done`: the record is there; skip the
-   second. `write`: write the arguments `{"FirstRun": "<run record>"}` under `%LOCALAPPDATA%\Deskcheck\setup\`
+   `<run record>` is the passed run's `.deskcheck\runs\<run-id>.json`. `done`: the record is there with rules
+   of its own, in a machine folder with its rules; skip the second. `write` (no record for this lane's group
+   yet, or one written before it got rules of its own, or a machine folder whose rules or owner let the
+   fleet's account rename it - one set up before 0.1.5; the record phase gives them without writing the
+   record's text again): write the
+   arguments `{"FirstRun": "<run record>"}` under `%LOCALAPPDATA%\Deskcheck\setup\`
    and run the record phase (`setup.elevation_declined`: nothing
    changed; ask with `AskUserQuestion` whether to ask again or stop). Claude Code itself may refuse that call
    (its auto mode did, as a destructive action): then nothing ran, and Claude does not run that line. Show the
    developer the record phase line with its paths filled in and ask them to run it themselves - as a
    `! <line>` in Claude Code, or in a terminal of their own - and to say when it ended; then run the
    `Set-DeskcheckFleetRecord.ps1 -Mode Show -FirstRun "<run record>"` line above again and read `done`.
+   `setup.machine_untrusted` (either script): report the message, nothing changed; the developer does what
+   the message says, then runs this step again. Never remove, rename or take over that path yourself: it may
+   be another account's fleet.
    Then explain git worktrees: each git worktree of the project can run its tests in its own VM, through
    this checkout's wrapper by its full path from that worktree's folder, so with N lanes, N branches run
    their tests at the same time. Last, say that the files setup wrote on the branch are not committed yet.

@@ -15,6 +15,6 @@ MainWindow. The case types "Grace" into edtName and clicks btnSave; btnSave writ
 into lblStatus, so the case asserts that lblStatus reads "saved: Grace". The application has no database:
 that screen assertion is the proof. The case joins the existing demo suite after its other cases, and it
 asks for a fresh start, because the cases before it leave text in edtName. It needs no fixture and no
-picture, and it does not replay a handbook check.
+picture, and it does not replay a handbook check. The save is immediate.
 
 Check it and run it, then tell me the result.
